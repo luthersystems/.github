@@ -107,6 +107,13 @@ expect pass "osv: no lockfile passes" "no fixable High or Critical" -- bash "$os
 cp -r "$fx/go-vuln" "$work/empty/go"
 expect pass "osv: Go is left to govulncheck" "no fixable High or Critical" -- bash "$osv"
 
+# A pip-compile file whose pins the deps.dev resolver cannot satisfy, because
+# it ignores botocore's `urllib3<1.27; python_version < "3.10"` marker.
+mkdir -p "$work/pyres"
+cd "$work/pyres" || exit 1
+printf 'botocore==1.42.82\nurllib3==2.8.0\npython-dateutil==2.9.0.post0\njmespath==1.1.0\nsix==1.17.0\n' >requirements.txt
+expect pass "osv: pinned requirements are not re-resolved" "no fixable High or Critical" -- bash "$osv"
+
 # --- lockfile warning ------------------------------------------------------
 mkdir -p "$work/nolock"
 cd "$work/nolock" || exit 1
