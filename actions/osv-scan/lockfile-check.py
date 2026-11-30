@@ -8,7 +8,10 @@ osv-scanner reads lockfiles, not manifests.  A package.json with no lockfile
 gives it no versions, so its dependencies pass the scan without being
 checked, and that looks the same as a clean scan.  A requirements file with
 a range (`requests>=2`) is scanned at the oldest version the range allows,
-not the one pip installs, so the result can be wrong both ways.  This prints
+not the one pip installs, so the result can be wrong both ways.  A file that
+pins only its own lines (not pip-compile or uv output) leaves the packages
+they pull in unscanned, since osv-scan.sh does not resolve requirements
+files.  This prints
 a warning for each such file.  It never
 fails: some packages (a library's package.json) leave the versions to the
 app that installs them on purpose.
@@ -72,6 +75,18 @@ def unpinned(path):
     return bad
 
 
+def compiled(path):
+    """True when pip-compile or uv wrote the file: it then pins every transitive dependency.
+
+    The dependency scan reads requirements files as written and does not
+    resolve them (osv-scan.sh), so a hand-written file, even one pinned with
+    ==, leaves its dependencies' dependencies unscanned.  Both tools write a
+    `# via` line under each package they add.
+    """
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return any(re.match(r"\s*#\s+via\b", line) for line in f)
+
+
 def main(argv):
     ap = argparse.ArgumentParser()
     ap.add_argument("--exclude", action="append", default=[])
@@ -113,6 +128,12 @@ def main(argv):
                       "range allows, which is likely not the one installed, so it can miss a "
                       "vulnerability or report one that is not there. Pin with ==, or generate the "
                       "file with pip-compile or uv pip compile.")
+                warned += 1
+            elif not compiled(f):
+                print(f"::warning file={f},title=Requirements not compiled::{f} pins its own lines but was "
+                      "not written by pip-compile or uv pip compile, so the dependency scan does not see the "
+                      "packages they pull in. Generate the file with pip-compile or uv pip compile, which "
+                      "pins every transitive dependency.")
                 warned += 1
     if warned:
         print(f"lockfile check: {warned} manifest(s) the dependency scan cannot check (warnings only)")

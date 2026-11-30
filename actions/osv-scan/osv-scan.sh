@@ -26,6 +26,16 @@ fi
 while IFS= read -r ex; do
   [ -n "$ex" ] && args+=(--experimental-exclude "$ex")
 done <<<"${EXCLUDE:-}"
+# Read requirements*.txt as written, without resolving it through deps.dev.
+# The resolver ignores environment markers, so a pip-compile file that pins
+# botocore and urllib3 2.x fails resolution on botocore's
+# `urllib3<1.27; python_version < "3.10"` row (luthersystems/mars#381).
+# osv-scanner then exits 127 and the gate fails, unless some other
+# vulnerability made it exit 1 first, which hid the error. Each pinned line
+# is still checked; only the guessed transitive set is dropped.
+# lockfile-check.py warns about a requirements file that does not pin its
+# transitive dependencies (unpinned lines, or not pip-compile or uv output).
+args+=(--experimental-disable-plugins transitivedependency/requirements)
 
 # Warnings only: a manifest with no lockfile is not scanned at all.
 lock_args=()

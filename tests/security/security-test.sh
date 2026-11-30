@@ -107,6 +107,16 @@ expect pass "osv: no lockfile passes" "no fixable High or Critical" -- bash "$os
 cp -r "$fx/go-vuln" "$work/empty/go"
 expect pass "osv: Go is left to govulncheck" "no fixable High or Critical" -- bash "$osv"
 
+# A pip-compile file whose pins the deps.dev resolver cannot satisfy, because
+# it ignores botocore's `urllib3<1.27; python_version < "3.10"` marker.
+mkdir -p "$work/pyres"
+cd "$work/pyres" || exit 1
+printf 'botocore==1.42.82\n    # via -r requirements.in\nurllib3==2.8.0\n    # via botocore\n' >requirements.txt
+expect pass "osv: pinned requirements are not re-resolved" "no fixable High or Critical" -- bash "$osv"
+# Not resolving must not mean not scanning: a vulnerable pin still fails.
+printf 'pyyaml==5.3.1\n    # via -r requirements.in\n' >requirements.txt
+expect fail "osv: a vulnerable requirements pin fails" "fixable severity.*pyyaml@5.3.1" -- bash "$osv"
+
 # --- lockfile warning ------------------------------------------------------
 mkdir -p "$work/nolock"
 cd "$work/nolock" || exit 1
@@ -118,6 +128,8 @@ expect pass "osv: a manifest with no lockfile warns" "package.json has dependenc
 expect pass "osv: an unpinned requirements file warns" "Unpinned requirements" -- bash "$osv"
 printf 'tomli>=2; python_version == "3.10"\n' >requirements.txt
 expect pass "osv: a marker's == does not hide an unpinned range" "Unpinned requirements" -- bash "$osv"
+printf 'requests==2.33.1\n' >requirements.txt
+expect pass "osv: a hand-pinned requirements file warns" "Requirements not compiled" -- bash "$osv"
 
 # --- security detect -------------------------------------------------------
 ff="$root/actions/security-detect/find-files.sh"
