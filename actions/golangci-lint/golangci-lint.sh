@@ -16,7 +16,8 @@
 #   BASELINE_REPORT  "true" writes the drift report (never fails the job)
 #   BASELINE         baseline config; empty = quality/golangci-baseline.yml
 #                    of this repo
-#   TIMEOUT          golangci-lint --timeout for each module; empty = 25m
+#   TIMEOUT          time for all modules together, as <n>s, <n>m or <n>h;
+#                    empty = 35m
 # golangci-lint must be on PATH.
 set -uo pipefail
 
@@ -29,11 +30,30 @@ report="${BASELINE_REPORT:-true}"
 # ubuntu-latest than on the GKE runners, and the org switches between the two
 # (common-infrastructure ci_runners). Most repos copied `timeout: 5m`, which
 # held on the GKE runners and failed about half of substrate's runs on
-# hosted ones with "Timeout exceeded" and no findings. The flag overrides
-# the config, so one value here holds on either runner; 25m stays inside the
-# lint job's 30-minute limit, so a real hang still ends with golangci-lint's
-# own message. A local `golangci-lint run` keeps the repo's value.
-timeout="${TIMEOUT:-25m}"
+# hosted ones with "Timeout exceeded" and no findings. The --timeout flag
+# overrides the config, so one value here holds on either runner. A local
+# `golangci-lint run` keeps the repo's value.
+#
+# Why one budget for all modules, not a value per module: the modules run one
+# after another inside one job (quality.yml lint, 45 minutes), so a
+# per-module value would let a slow repo with several modules reach the job
+# limit, and a cancelled job names no module and skips the drift report. Each
+# module gets what is left of the budget; 35m leaves the job's setup (checkout,
+# Go, a cold build of golangci-lint) ten minutes.
+budget="${TIMEOUT:-35m}"
+case "$budget" in
+  *[0-9]s) budget_s="${budget%s}" ;;
+  *[0-9]m) budget_s="$((${budget%m} * 60))" ;;
+  *[0-9]h) budget_s="$((${budget%h} * 3600))" ;;
+  *) budget_s="" ;;
+esac
+case "$budget_s" in
+  '' | *[!0-9]*)
+    echo "::error title=golangci-lint::TIMEOUT must be <n>s, <n>m or <n>h, not \"$budget\""
+    exit 1
+    ;;
+esac
+deadline=$((SECONDS + budget_s))
 export GOTOOLCHAIN="${GOTOOLCHAIN:-auto}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -62,7 +82,14 @@ failed=0
 for d in $dirs; do
   echo "::group::golangci-lint $d"
   status=0
-  (cd "$d" && golangci-lint run --timeout "$timeout" --max-issues-per-linter 0 --max-same-issues 0 ./...) 2>&1 || status=$?
+  left=$((deadline - SECONDS))
+  if [ "$left" -le 0 ]; then
+    echo "::endgroup::"
+    echo "::error title=golangci-lint::the lint time budget ($budget) was spent before $d"
+    failed=1
+    continue
+  fi
+  (cd "$d" && golangci-lint run --timeout "${left}s" --max-issues-per-linter 0 --max-same-issues 0 ./...) 2>&1 || status=$?
   echo "::endgroup::"
   if [ "$status" -ne 0 ]; then
     echo "::error title=golangci-lint::golangci-lint found issues (or could not type-check the code) in $d"

@@ -32,11 +32,13 @@ inputs:
     default: v2.15.0
   timeout:
     description: >-
-      golangci-lint --timeout for each module. It overrides the repo's
+      Time for golangci-lint on all modules together (<n>s, <n>m or <n>h);
+      each module gets what is left. It overrides run.timeout in the repo's
       .golangci.yml, so the lint job does not fail on whichever runner type
-      the org's CI uses (see golangci-lint.sh).
+      the org's CI uses (see golangci-lint.sh). Keep it about ten minutes
+      under the calling job's timeout-minutes.
     required: false
-    default: 25m
+    default: 35m
   baseline-report:
     description: >-
       "true" writes the drift from the shared baseline to the job summary.
