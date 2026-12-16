@@ -16,6 +16,7 @@
 #   BASELINE_REPORT  "true" writes the drift report (never fails the job)
 #   BASELINE         baseline config; empty = quality/golangci-baseline.yml
 #                    of this repo
+#   TIMEOUT          golangci-lint --timeout for each module; empty = 25m
 # golangci-lint must be on PATH.
 set -uo pipefail
 
@@ -23,6 +24,16 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 dirs="${DIRS:-$("$here/../security-detect/find-go-modules.sh")}"
 baseline="${BASELINE:-$here/../../quality/golangci-baseline.yml}"
 report="${BASELINE_REPORT:-true}"
+# Why the timeout is set here and not left to each repo's .golangci.yml: the
+# same code type-checks several times slower on a two-core GitHub-hosted
+# ubuntu-latest than on the GKE runners, and the org switches between the two
+# (common-infrastructure ci_runners). Most repos copied `timeout: 5m`, which
+# held on the GKE runners and failed about half of substrate's runs on
+# hosted ones with "Timeout exceeded" and no findings. The flag overrides
+# the config, so one value here holds on either runner; 25m stays inside the
+# lint job's 30-minute limit, so a real hang still ends with golangci-lint's
+# own message. A local `golangci-lint run` keeps the repo's value.
+timeout="${TIMEOUT:-25m}"
 export GOTOOLCHAIN="${GOTOOLCHAIN:-auto}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -51,7 +62,7 @@ failed=0
 for d in $dirs; do
   echo "::group::golangci-lint $d"
   status=0
-  (cd "$d" && golangci-lint run --max-issues-per-linter 0 --max-same-issues 0 ./...) 2>&1 || status=$?
+  (cd "$d" && golangci-lint run --timeout "$timeout" --max-issues-per-linter 0 --max-same-issues 0 ./...) 2>&1 || status=$?
   echo "::endgroup::"
   if [ "$status" -ne 0 ]; then
     echo "::error title=golangci-lint::golangci-lint found issues (or could not type-check the code) in $d"

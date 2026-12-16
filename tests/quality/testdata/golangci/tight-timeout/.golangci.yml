@@ -1,0 +1,6 @@
+# Test fixture for tests/quality/golangci-lint-test.sh. A timeout no run can
+# meet, as a too-short `run.timeout` in a repo's config is on a slow runner:
+# golangci-lint.sh's own --timeout must override it.
+version: "2"
+run:
+  timeout: 1ns

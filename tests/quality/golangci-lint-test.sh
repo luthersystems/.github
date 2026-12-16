@@ -115,6 +115,14 @@ expect fail "lint: every module runs, the failing one fails" "golangci-lint $fx/
   env DIRS="$fx/lint-fail $fx/clean" BASELINE_REPORT=false bash "$gl"
 refute "lint: the clean module is not reported" "::error title=golangci-lint::.* in $fx/clean"
 
+# The script's --timeout overrides a repo config's run.timeout (1ns in the
+# fixture), so a value tuned on the fast GKE runners cannot fail the job on a
+# slower hosted one. TIMEOUT=1ns proves the flag reaches golangci-lint.
+expect pass "lint: the script's timeout overrides the config's" "" -- \
+  env DIRS="$fx/tight-timeout" BASELINE_REPORT=false bash "$gl"
+expect fail "lint: TIMEOUT reaches golangci-lint" "Timeout exceeded" -- \
+  env DIRS="$fx/tight-timeout" BASELINE_REPORT=false TIMEOUT=1ns bash "$gl"
+
 : >"$summary"
 expect pass "lint: the drift report runs on the real tool" "lacks 21 baseline linter\(s\).* adds 1 \(misspell\)" -- \
   env DIRS="$fx/clean" BASELINE_REPORT=true GITHUB_STEP_SUMMARY="$summary" bash "$gl"

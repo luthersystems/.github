@@ -30,6 +30,13 @@ inputs:
       type-check with Go 1.27, v2.15.0 can).
     required: false
     default: v2.15.0
+  timeout:
+    description: >-
+      golangci-lint --timeout for each module. It overrides the repo's
+      .golangci.yml, so the lint job does not fail on whichever runner type
+      the org's CI uses (see golangci-lint.sh).
+    required: false
+    default: 25m
   baseline-report:
     description: >-
       "true" writes the drift from the shared baseline to the job summary.
@@ -68,4 +75,5 @@ runs:
       env:
         DIRS: ${{ inputs.directories }}
         BASELINE_REPORT: ${{ inputs.baseline-report }}
+        TIMEOUT: ${{ inputs.timeout }}
       run: bash "$GITHUB_ACTION_PATH/golangci-lint.sh"
