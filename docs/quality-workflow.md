@@ -85,6 +85,15 @@ security workflow's gosec job, so both jobs share one build). Each repo keeps
 its own `.golangci.yml`: golangci-lint v2 cannot import a shared config, and
 forcing one config would turn many repos red at once (design question 3).
 
+One setting is not the repo's: the job gives golangci-lint 35 minutes for all
+of the repo's modules together (`--timeout` with what is left, per module),
+which overrides `run.timeout` in `.golangci.yml`. The org's CI switches
+between the GKE runners and two-core GitHub-hosted ones (common-infrastructure
+`ci_runners`), and a cold type-check on the hosted runner takes several times
+longer, so the `timeout: 5m` most repos copied failed there with no findings.
+The job's limit is 45 minutes, so setup has ten, and a slow run fails with
+golangci-lint's message or a named module, not a cancelled job.
+
 The job also writes a table to the job summary: the linters the shared
 baseline (`quality/golangci-baseline.yml`) enables that the repo does not,
 and the linters the repo adds. This report never fails the job. The baseline

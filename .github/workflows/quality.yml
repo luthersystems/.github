@@ -184,7 +184,7 @@ jobs:
     needs: detect
     if: needs.detect.outputs.go-directories != '' && inputs.lint
     runs-on: ${{ fromJSON(inputs.runs-on != 'auto' && (startsWith(inputs.runs-on, '[') && inputs.runs-on || toJSON(inputs.runs-on)) || (github.event.repository.visibility != 'public' && vars.LUTHER_CI_RUNNER || '"ubuntu-latest"')) }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
