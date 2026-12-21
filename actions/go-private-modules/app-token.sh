@@ -145,7 +145,14 @@ git)
     # git matches http.<url> settings on whole path segments, so the
     # header needs the URL with and without .git: go fetches the first,
     # a go.mod replace or a script may use the second.
+    # An empty value first: git sends every extraheader that matches, and
+    # an empty one clears the list. Without it, a second run of this action
+    # in the same job (to replace a token about to expire, after an hour)
+    # would add its header beside the expired one, and GitHub would refuse
+    # the request.
+    add "http.$url.extraheader" ""
     add "http.$url.extraheader" "AUTHORIZATION: basic $auth"
+    add "http.$url.git.extraheader" ""
     add "http.$url.git.extraheader" "AUTHORIZATION: basic $auth"
     echo "the App token reads $repo" >&2
   done
