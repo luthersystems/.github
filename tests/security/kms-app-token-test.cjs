@@ -52,7 +52,8 @@ function fakeFetch({ sts = 'ok' } = {}) {
       return reply(200, JSON.stringify({ Signature: Buffer.from(`sig-of-${JSON.parse(opts.body).KeyId.split('/').pop()}`).toString('base64') }));
     }
     const m = url.match(/\/repos\/luthersystems\/([^/]+)\/installation$/);
-    if (m) return reply(200, JSON.stringify({ id: m[1] === 'substrate' ? 22 : 11 }));
+    // An App is installed on every repository but not-installed.
+    if (m && m[1] !== 'not-installed') return reply(200, JSON.stringify({ id: m[1] === 'substrate' ? 22 : 11 }));
     const t = url.match(/\/app\/installations\/(\d+)\/access_tokens$/);
     if (t) return reply(201, JSON.stringify({ token: `ghs_tok${t[1]}` }));
     return reply(404, JSON.stringify({ message: 'Not Found' }));
@@ -166,6 +167,45 @@ const NOW = () => Date.UTC(2026, 11, 21, 3, 14, 49);
     await run({ core, fetch: fakeFetch().fetch, now: NOW, env: { ...env('license'), KMS_APPS: apps } });
     assert.match(core.failed || '', want, name);
     console.log(`ok   kms: bad kms-apps (${name}) fails`);
+  }
+
+  // mintToken, the release-tag path: one App from fixed values, the token
+  // for the named repository with the permissions asked, masked, and a
+  // session name that traces it to its run.
+  const RELEASE = {
+    clientId: 'Iv23release',
+    roleArn: `arn:aws:iam::${ACCOUNT}:role/github-actions-release-tag-app`,
+    keyArn: `arn:aws:kms:us-west-2:${ACCOUNT}:alias/github-actions/release-tag-app`,
+    owner: 'luthersystems',
+    hint: 'Is this a job on main?',
+  };
+  {
+    const core = fakeCore();
+    const f = fakeFetch();
+    const tok = await run.mintToken({ core, fetch: f.fetch, now: NOW, env: env(''), ...RELEASE, repos: ['license'], permissions: { contents: 'write' } });
+    assert.equal(tok, 'ghs_tok11');
+    assert.ok(core.secrets.includes('ghs_tok11'), 'token masked');
+    const sts = f.calls.find((c) => c.url.startsWith('https://sts.'));
+    assert.equal(new URLSearchParams(sts.body).get('RoleArn'), RELEASE.roleArn);
+    assert.equal(new URLSearchParams(sts.body).get('RoleSessionName'), 'release-tag-42-1');
+    assert.equal(JSON.parse(f.calls.find((c) => c.url.startsWith('https://kms.')).body).KeyId, RELEASE.keyArn);
+    const post = f.calls.find((c) => c.url.endsWith('/access_tokens'));
+    assert.deepEqual(JSON.parse(post.body), { repositories: ['license'], permissions: { contents: 'write' } });
+    console.log('ok   mintToken: one repository, the permissions asked, masked');
+  }
+  {
+    await assert.rejects(
+      run.mintToken({ core: fakeCore(), fetch: fakeFetch({ sts: 403 }).fetch, now: NOW, env: env(''), ...RELEASE, repos: ['license'], permissions: { contents: 'write' } }),
+      /Not authorized.*Is this a job on main\?/,
+    );
+    console.log('ok   mintToken: STS refusal carries the caller\'s hint');
+  }
+  {
+    await assert.rejects(
+      run.mintToken({ core: fakeCore(), fetch: fakeFetch().fetch, now: NOW, env: env(''), ...RELEASE, repos: ['not-installed'], permissions: { contents: 'write' } }),
+      /Not Found \(is App Iv23release installed on luthersystems\/not-installed/,
+    );
+    console.log('ok   mintToken: an App not installed on the repository says so');
   }
 })().catch((e) => {
   console.error(`FAIL: ${e.message}`);
