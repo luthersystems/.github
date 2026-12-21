@@ -67,29 +67,18 @@ name: Release (tag)
 #   could ask the broker too, the caller's notes_command among them; that is
 #   the caller's own reviewed code on main, and it gets no more than this
 #   job does: a token for its own repo that can create a tag.
-# - claude-app (legacy, being replaced by app): the official Claude App
-#   creates the release, so the tag push starts the repo's own tag workflows.
-#   The App
-#   token is only minted by anthropics/claude-code-action, so a Claude run
-#   does the one write. Every check stays in shell, Claude may run only the
-#   one pre-built `gh release create` command (a PreToolUse hook refuses any
-#   other tool call), and a last shell step checks the tag landed on the
-#   validated commit. The model runs on Amazon Bedrock through the AWS role
-#   github-actions-claude-bedrock (luthersystems/common-infrastructure
-#   storage/github_actions_claude_bedrock.tf). Its trust names the CALLING
-#   repo, because a called workflow's OIDC `sub` is the caller's, so each
-#   caller must be on that role's list.
+#   It replaced claude-app, which ran Claude Code on Bedrock only to get a
+#   Claude App token for the one write; once every caller had moved, that
+#   mode was removed, so a caller still passing it now fails at once.
 #
 # Caller contract: a called workflow cannot raise its caller's token
 # permissions, so the calling job grants `actions: read` (read the CI runs).
 # github mode also grants `contents: write` (GITHUB_TOKEN creates the
-# release). claude-app grants `contents: read` and `id-token: write`
-# (Bedrock and the App token): the App token does the write, so the
-# GITHUB_TOKEN needs no write there. app grants the same three: the App
-# token does the write. claude-app needs node and npm on the
-# runner (ubuntu-latest has them) to install the pinned Claude Code CLI. In a called workflow the github context is
-# the caller's, so github.repository, github.ref and github.sha below name
-# the calling repo and its dispatch.
+# release). app grants `contents: read` and `id-token: write` (the OIDC
+# token the broker checks): the App token does the write, so the
+# GITHUB_TOKEN needs no write there. In a called workflow the github
+# context is the caller's, so github.repository, github.ref and github.sha
+# below name the calling repo and its dispatch.
 
 on:
   workflow_call:
@@ -122,7 +111,7 @@ on:
         required: false
         default: ""
       release_token:
-        description: "github (default GITHUB_TOKEN), app (luther-release-tag App token, so the tag triggers workflows) or claude-app (legacy: Claude App token)"
+        description: "github (default GITHUB_TOKEN) or app (luther-release-tag App token, so the tag triggers workflows)"
         type: string
         required: false
         default: github
@@ -175,8 +164,9 @@ jobs:
   release:
     name: Cut release
     runs-on: ${{ fromJSON(inputs.runs_on) }}
-    # Room for the longest CI wait (ci_wait_minutes, at most 30) plus one
-    # Claude run; expressions cannot add, so this is a fixed ceiling.
+    # Room for the longest CI wait (ci_wait_minutes, at most 30) plus the
+    # notes and the release; expressions cannot add, so this is a fixed
+    # ceiling.
     timeout-minutes: 60
     # One release at a time per calling repo. A queued release waits rather
     # than cancels, so two dispatches never race for the same next version.
@@ -200,13 +190,13 @@ jobs:
           NOTES_EXTRA_COMMAND: ${{ inputs.notes_extra_command }}
         run: |
           case "$RELEASE_TOKEN" in
-            github|claude-app) ;;
+            github) ;;
             app)
               # Until common-infrastructure is applied and the App exists,
               # fail here, not after the CI wait.
               [[ "$RELEASE_BROKER_URL" == https://*.lambda-url.us-west-2.on.aws/ ]] || {
                 echo "error: release_token: app is not set up yet (no broker URL in release-tag.yml)" >&2; exit 1; } ;;
-            *) echo "error: release_token must be github, app or claude-app, not '$RELEASE_TOKEN'" >&2; exit 1 ;;
+            *) echo "error: release_token must be github or app, not '$RELEASE_TOKEN'" >&2; exit 1 ;;
           esac
           # Refuse a mix that would drop one of the commands without a word,
           # here, before the CI wait.
@@ -459,9 +449,7 @@ jobs:
             notes_args="${notes_args%%--generate-notes*}--notes-file $notes_path"
           fi
           # Every value here is a validated version or tag, a 40-hex SHA,
-          # the repo name or a runner path, so the command needs no quoting;
-          # the claude-app hook compares Claude's command to this exact
-          # string.
+          # the repo name or a runner path, so the command needs no quoting.
           cmd="gh release create $TAG --repo $GITHUB_REPOSITORY --title $TAG --target $GITHUB_SHA $notes_args"
           [[ "$cmd" =~ ^[A-Za-z0-9_./:=\ -]+$ ]] || { echo "error: unsafe release command: $cmd" >&2; exit 1; }
           printf '%s' "$cmd" > "$RUNNER_TEMP/release-command.txt"
@@ -542,85 +530,6 @@ jobs:
             const cmd = fs.readFileSync(path.join(process.env.RUNNER_TEMP, 'release-command.txt'), 'utf8');
             const code = await exec.exec('bash', ['-c', cmd], { env: { ...process.env, GH_TOKEN: body.token }, ignoreReturnCode: true });
             if (code !== 0) core.setFailed(`the release command exited ${code}`);
-      # claude-code-action@v1 bundles a Claude Code CLI that can lag the
-      # pinned model: claude-opus-5-5 needs >= 2.1.280 (elps run
-      # 35825136056 failed with claude_code_version_too_old). Bump with the
-      # model pin.
-      - name: Install pinned Claude Code CLI
-        id: claude_cli
-        # Also on a dry run, so the dry run proves npm and the CLI work on
-        # this runner before a real release depends on them.
-        if: ${{ inputs.release_token == 'claude-app' }}
-        run: |
-          command -v npm >/dev/null || { echo "error: claude-app needs node and npm on the runner" >&2; exit 1; }
-          npm install -g @anthropic-ai/claude-code@2.1.280
-          echo "path=$(command -v claude)" >> "$GITHUB_OUTPUT"
-      - name: Configure AWS credentials for Bedrock (OIDC)
-        if: ${{ !inputs.dry_run && inputs.release_token == 'claude-app' }}
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
-        with:
-          role-to-assume: arn:aws:iam::637423319757:role/github-actions-claude-bedrock
-          aws-region: us-west-2
-      - name: Install exact-command guard
-        id: guard
-        if: ${{ !inputs.dry_run && inputs.release_token == 'claude-app' }}
-        run: |
-          set -euo pipefail
-          hook_path="$RUNNER_TEMP/release-tool-guard.py"
-          cat > "$hook_path" <<'PY'
-          import json
-          from pathlib import Path
-          import sys
-
-          try:
-              expected = Path(__file__).with_name("release-command.txt").read_text()
-              payload = json.load(sys.stdin)
-              permitted = (
-                  bool(expected) and isinstance(payload, dict) and
-                  payload.get("tool_name") == "Bash" and
-                  isinstance(payload.get("tool_input"), dict) and
-                  payload["tool_input"].get("command") == expected
-              )
-          except (OSError, ValueError, TypeError, RecursionError):
-              permitted = False
-          if not permitted:
-              print("Deny: only Bash with the exact validated release command is permitted.", file=sys.stderr)
-              sys.exit(2)
-          PY
-          chmod 500 "$hook_path"
-          settings=$(jq -cn --arg command "python3 -I $hook_path || exit 2" '{
-            includeGitInstructions: false,
-            hooks: {PreToolUse: [{matcher: "*", hooks: [{type: "command", command: $command}]}]}
-          }')
-          echo "settings=$settings" >> "$GITHUB_OUTPUT"
-          cmd=$(cat "$RUNNER_TEMP/release-command.txt")
-          echo "claude_args=--tools Bash --allowedTools 'Bash($cmd)' --disallowedTools Read,Grep,Glob,LS,Edit,Write,WebFetch,WebSearch,Task --max-turns 10 --model us.anthropic.claude-opus-5-5 --fallback-model us.anthropic.claude-sonnet-5-5" >> "$GITHUB_OUTPUT"
-      - name: Cut the release via Claude
-        if: ${{ !inputs.dry_run && inputs.release_token == 'claude-app' }}
-        uses: anthropics/claude-code-action@f27be6b65a4652f08a2ba3cff79114829b588967 # v1.0.252
-        with:
-          # Official App auth, minted through OIDC (`id-token: write`). Do not
-          # set github_token: a GITHUB_TOKEN tag would start no workflow.
-          use_bedrock: "true"
-          path_to_claude_code_executable: ${{ steps.claude_cli.outputs.path }}
-          settings: ${{ steps.guard.outputs.settings }}
-          prompt: |
-            Cut a release of ${{ github.repository }}. The version, the main
-            commit and CI were validated by trusted shell steps.
-            Run exactly this command once, with no changes:
-            ${{ steps.cmd.outputs.command }}
-            Run no other commands and do not change any files or branches.
-          claude_args: ${{ steps.guard.outputs.claude_args }}
-      # The action keeps Claude's transcript out of the job log; keep it as
-      # an artifact so a refused or failed command can be explained later.
-      - name: Capture agent trace
-        if: ${{ always() && !inputs.dry_run && inputs.release_token == 'claude-app' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-tag-trace-${{ github.run_id }}
-          path: ${{ runner.temp }}/claude-execution-output.json
-          retention-days: 14
-          if-no-files-found: warn
       - name: Verify release and tag target
         if: ${{ !inputs.dry_run }}
         env:
