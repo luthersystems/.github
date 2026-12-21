@@ -191,9 +191,11 @@ the whole workflow at startup, even when it would be skipped. So those jobs
 cannot ask for `id-token: write`; they take what the caller job grants,
 with or without `go-modules-kms`. That gives the PR's code no more than its
 author has: a same-repo PR's author can already write to the repository
-and its issues, and a fork's or Dependabot's run gets a read-only token and
-no OIDC token whatever the caller grants. Still, grant the caller job only
-what the workflow's docs ask for.
+and its issues, and a fork's run gets a read-only token and no OIDC token
+whatever the caller grants. Dependabot's runs do get what the caller grants,
+OIDC included (metrics#85 fetched license through KMS), which is what lets
+Dependabot PRs build; their code is only Dependabot's version bump. Still,
+grant the caller job only what the workflow's docs ask for.
 
 Why not GitHub's App federation (no key at all): a federation policy trusts
 one workflow file on one branch, and these jobs run on PR refs, from this
