@@ -158,11 +158,28 @@ on:
         required: false
         default: true
       goprivate:
-        description: GOPRIVATE. The modules it names are fetched over SSH with the SSH_PRIVATE_KEY secret.
+        description: GOPRIVATE. The modules it names are fetched with the GO_MODULES_APP_PRIVATE_KEY App token (then each entry must name a repository, not a pattern), or over SSH with SSH_PRIVATE_KEY.
         type: string
         required: false
         default: github.com/luthersystems/license
+      go-modules-app-client-id:
+        description: >-
+          Client ID of the read-only GitHub App that reads the private Go
+          modules in goprivate (public; it only names the App). Used with
+          the GO_MODULES_APP_PRIVATE_KEY secret. The default is
+          luther-go-modules-read (App ID 6319325), so callers pass only the
+          secret.
+        type: string
+        required: false
+        default: Iv23liYq5grCTG3kfonT
     secrets:
+      GO_MODULES_APP_PRIVATE_KEY:
+        description: >-
+          Private key of the read-only GitHub App that reads the private Go
+          modules in goprivate. Replaces SSH_PRIVATE_KEY: each job mints a
+          one-hour token that reads only those repositories. Needed only by
+          repos that import one.
+        required: false
       SSH_PRIVATE_KEY:
         description: SSH key that can read the private Go modules in goprivate. Needed only by repos that import one.
         required: false
@@ -234,6 +251,8 @@ jobs:
           persist-credentials: false
       - uses: luthersystems/.github/actions/go-private-modules@v1
         with:
+          app-client-id: ${{ inputs.go-modules-app-client-id }}
+          app-private-key: ${{ secrets.GO_MODULES_APP_PRIVATE_KEY }}
           ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
           goprivate: ${{ inputs.goprivate }}
       # Both arms build with the PR arm's Go, so the toolchain is not part of

@@ -159,8 +159,11 @@ jobs:
     # A repo that imports a private module (luthersystems/license), or whose
     # markers name issues in other private repos:
     # secrets:
-    #   # A read-only deploy key: these jobs run on the shared luther-ci
-    #   # runners, where a job from another repo could read a key.
+    #   # The read-only App that reads private modules (see "Private Go
+    #   # modules" in security-workflow.md). These jobs run on the shared
+    #   # luther-ci runners, where a job from another repo could read a key.
+    #   GO_MODULES_APP_PRIVATE_KEY: ${{ secrets.GO_MODULES_APP_PRIVATE_KEY }}
+    #   # Or, until the repo moves, a read-only deploy key:
     #   SSH_PRIVATE_KEY: ${{ secrets.LICENSE_DEPLOY_KEY }}
     #   ISSUES_TOKEN: ${{ secrets.ISSUES_READ_TOKEN }}
 ```
@@ -183,6 +186,7 @@ The caller's job id must be `quality`, so the check is named
 | `api-break-surface-script` | none | elps and substrate (the Lisp surface) |
 | `apibreak-version` | `v1.85.0` | never; change the default here |
 | `goprivate` | `github.com/luthersystems/license` | the repo imports another private module |
+| `go-modules-app-client-id` | `Iv23liYq5grCTG3kfonT` (luther-go-modules-read) | never, unless the repo's modules are read by another App |
 | `runs-on` | `auto`: the org variable `LUTHER_CI_RUNNER` on a private repo in the runner group, else `ubuntu-latest` (see "Runners" in [security-workflow.md](security-workflow.md#runners)) | a label or a JSON array of labels, for one fixed runner |
 
 ## Rollout
