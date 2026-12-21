@@ -159,7 +159,9 @@ or `substrate` for libmxf) passes a credential, and the shared
 **The App, signed for in KMS (use this).** Read-only GitHub Apps with
 Contents: read are installed only on the private module repositories:
 `luther-go-modules-read` on license, `luther-go-modules-substrate-read` on
-substrate. Each App's private key was imported into an AWS KMS key that
+substrate, and `luther-go-modules-lutherauth-read` on lutherauth (for
+ui-infrastructure's lutherauth Redis ACL check, which reads lutherauth's
+source with git; only that check's environment may sign for it). Each App's private key was imported into an AWS KMS key that
 cannot export it (common-infrastructure `github-org-admin/go_modules_app.tf`),
 so no copy is stored in GitHub. The caller sets `go-modules-kms: true` and
 grants its job `id-token: write`. Each job that fetches modules then gets
