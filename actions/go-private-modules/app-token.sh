@@ -4,12 +4,11 @@
 #
 # Why an App token and not a deploy key: a deploy key reads one repository,
 # never expires and is stored in every repo that needs it (six of them, in
-# common-infrastructure github-org-admin/deploy_keys.json). One read-only
-# App, installed only on the private module repositories, mints a token per
-# job that reads just the repositories this job names and expires in an
-# hour. App federation cannot replace the stored App key here: a federation
-# policy trusts one workflow file on one branch, and these jobs run on PR
-# refs, in shared workflows called from many repos, and on Dependabot PRs.
+# common-infrastructure github-org-admin/deploy_keys.json). A read-only App,
+# installed only on the private module repositories, mints a token per job
+# that reads just the repositories this job names and expires in an hour.
+# The token comes from kms-app-token.cjs, which signs for it with the App's
+# KMS-held key, so no key is stored in GitHub either.
 #
 # Usage:
 #   app-token.sh repos   GOPRIVATE_IN, OWNER, REPOSITORY -> repositories=<a,b>
@@ -20,6 +19,10 @@
 #   app-token.sh git     TOKEN, REPOS (a,b), OWNER -> git settings on
 #                        $GITHUB_ENV that send those repositories' HTTPS
 #                        URLs, and their SSH form, to HTTPS with the token.
+#                        Or TOKENS, lines "<a,b> <token>" (the KMS path,
+#                        one line per App), in place of TOKEN and REPOS:
+#                        one call, because GIT_CONFIG_COUNT set on
+#                        $GITHUB_ENV is not seen until the next step.
 #
 # Where the token goes: only into GIT_CONFIG_* variables on $GITHUB_ENV (a
 # file in the runner's temp directory, emptied after the job), never into a
@@ -97,22 +100,32 @@ repos)
   ) >>"$out"
   ;;
 git)
-  token="${TOKEN:?TOKEN is not set}"
   key_dir="${KEY_DIR:-${RUNNER_TEMP:?RUNNER_TEMP is not set}/go-private-modules}"
+  if [ -n "${TOKENS:-}" ]; then
+    pairs="$TOKENS"
+  else
+    pairs="${REPOS:?REPOS is not set} ${TOKEN:?TOKEN is not set}"
+  fi
+  # repos[i] is read with tokens[i].
   repos=()
-  IFS=',' read -ra names <<<"${REPOS:?REPOS is not set}"
-  for name in "${names[@]}"; do
-    [[ "$name" =~ $name_re ]] || err "repository name $name"
-    repos+=("$owner/$name")
-  done
+  tokens=()
+  while read -r list token rest; do
+    [ -n "$list" ] || continue
+    if [ -z "$token" ] || [ -n "$rest" ]; then
+      err "token line for $list: want \"<a,b> <token>\""
+    fi
+    IFS=',' read -ra names <<<"$list"
+    for name in "${names[@]}"; do
+      [[ "$name" =~ $name_re ]] || err "repository name $name"
+      repos+=("$owner/$name")
+      tokens+=("$token")
+    done
+  done <<<"$pairs"
+  [ "${#repos[@]}" -gt 0 ] || err "no repository to send a token for"
 
   # shellcheck source=actions/go-private-modules/drop-shadowing-rules.sh
   . "$(dirname "${BASH_SOURCE[0]}")/drop-shadowing-rules.sh"
   drop_shadowing_rules
-
-  auth="$(printf 'x-access-token:%s' "$token" | base64 -w0)"
-  # Actions masks the token itself; the header is another string.
-  echo "::add-mask::$auth"
 
   n="${GIT_CONFIG_COUNT:-0}"
   [[ "$n" =~ ^[0-9]+$ ]] || err "GIT_CONFIG_COUNT is $n, not a number"
@@ -121,7 +134,11 @@ git)
     vars+=("GIT_CONFIG_KEY_$n=$1" "GIT_CONFIG_VALUE_$n=$2")
     n=$((n + 1))
   }
-  for repo in "${repos[@]}"; do
+  for i in "${!repos[@]}"; do
+    repo="${repos[$i]}"
+    auth="$(printf 'x-access-token:%s' "${tokens[$i]}" | base64 -w0)"
+    # Actions masks the token itself; the header is another string.
+    echo "::add-mask::$auth"
     url="https://github.com/$repo"
     add "url.$url.insteadOf" "$url"
     add "url.$url.insteadOf" "git@github.com:$repo"

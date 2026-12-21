@@ -63,13 +63,14 @@ jobs:
       contents: read
       pull-requests: write # the PR comment
     uses: luthersystems/.github/.github/workflows/benchmark.yml@v1
-    # A repo that imports a private module (luthersystems/license):
+    # A repo that imports a private module (luthersystems/license): add
+    #   id-token: write # go-modules-kms: sign for the App token
+    # to the permissions above, and
+    # with:
+    #   go-modules-kms: true
+    # (see "Private Go modules" in security-workflow.md). Or, until the repo
+    # moves, a read-only deploy key:
     # secrets:
-    #   # The read-only App that reads private modules (see "Private Go
-    #   # modules" in security-workflow.md). These jobs run on the shared
-    #   # luther-ci runners, where a job from another repo could read a key.
-    #   GO_MODULES_APP_PRIVATE_KEY: ${{ secrets.GO_MODULES_APP_PRIVATE_KEY }}
-    #   # Or, until the repo moves, a read-only deploy key:
     #   SSH_PRIVATE_KEY: ${{ secrets.LICENSE_DEPLOY_KEY }}
 ```
 
@@ -98,7 +99,7 @@ reports.
 | `benchgate-version` | `v1.85.0` | never; change the default here |
 | `comment` | `true` | the repo does not want the PR comment |
 | `goprivate` | `github.com/luthersystems/license` | the repo imports another private module |
-| `go-modules-app-client-id` | `Iv23liYq5grCTG3kfonT` (luther-go-modules-read) | never, unless the repo's modules are read by another App |
+| `go-modules-kms` | `false` | the repo imports a private module and is one of the App's consumers; grant the job `id-token: write` ("Private Go modules" in security-workflow.md) |
 
 ## Moving elps and substrate
 
