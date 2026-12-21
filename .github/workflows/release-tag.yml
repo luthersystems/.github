@@ -58,11 +58,15 @@ name: Release (tag)
 #   (luthersystems/common-infrastructure github-org-admin/release_tag_app.tf),
 #   which alone can sign for the App, its key being in AWS KMS. The broker
 #   gives a one-hour token that writes contents of the calling repo only,
-#   and only to a job on main whose workflow is this file, called at a v*
-#   tag (@v1) or main, at a commit on this repo's main: a caller that pins
-#   this file by SHA is refused. The App must be installed on the calling
-#   repo. Nothing is stored in GitHub, and no model runs. A dry run asks for
-#   a Contents: read token, which proves the whole chain.
+#   and only to a job on main whose workflow is this file, at a commit on
+#   this repo's main (whatever tag, branch or SHA the caller pins). The App
+#   must be installed on the calling repo; it may create v* tags but never
+#   move or delete them (common-infrastructure repository_rulesets.tf).
+#   Nothing is stored in GitHub, and no model runs. A dry run asks for a
+#   Contents: read token, which proves the whole chain. Any step of this job
+#   could ask the broker too, the caller's notes_command among them; that is
+#   the caller's own reviewed code on main, and it gets no more than this
+#   job does: a token for its own repo that can create a tag.
 # - claude-app (legacy, being replaced by app): the official Claude App
 #   creates the release, so the tag push starts the repo's own tag workflows.
 #   The App
