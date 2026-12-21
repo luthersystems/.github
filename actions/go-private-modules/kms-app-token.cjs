@@ -91,9 +91,7 @@ const xmlField = (xml, name) => {
   return m ? m[1] : '';
 };
 
-const CONSUMERS_HINT = 'Is this repository among the App\'s consumers (common-infrastructure github-org-admin/go_modules_app.tf)?';
-
-async function assumeRole({ fetch, region, roleArn, idToken, sessionName, hint = CONSUMERS_HINT }) {
+async function assumeRole({ fetch, region, roleArn, idToken, sessionName }) {
   const body = new URLSearchParams({
     Action: 'AssumeRoleWithWebIdentity',
     Version: '2011-06-15',
@@ -111,7 +109,7 @@ async function assumeRole({ fetch, region, roleArn, idToken, sessionName, hint =
   const text = await res.text();
   if (!res.ok) {
     const why = xmlField(text, 'Message') || `HTTP ${res.status}`;
-    throw new Error(`assume ${roleArn}: ${why}. ${hint}`);
+    throw new Error(`assume ${roleArn}: ${why}. Is this repository among the App's consumers (common-infrastructure github-org-admin/go_modules_app.tf)?`);
   }
   const creds = {
     accessKeyId: xmlField(text, 'AccessKeyId'),
@@ -163,12 +161,9 @@ async function github({ fetch, api, method, path, auth, body }) {
   return data;
 }
 
-// permissions is what the token may do; go-private-modules asks for
-// Contents: read only. The shared release-tag workflow also mints through
-// here (mintToken below), for Contents: write on the calling repository.
-async function mintOne({ core, fetch, now, api, owner, app, repos, sessionName, permissions = { contents: 'read' }, hint }) {
+async function mintOne({ core, fetch, now, api, owner, app, repos, sessionName }) {
   const idToken = await core.getIDToken('sts.amazonaws.com');
-  const creds = await assumeRole({ fetch, region: app.region, roleArn: app.roleArn, idToken, sessionName, hint });
+  const creds = await assumeRole({ fetch, region: app.region, roleArn: app.roleArn, idToken, sessionName });
 
   const t = Math.floor(now() / 1000);
   // iat a minute back for clock drift, and exp under GitHub's 10-minute
@@ -181,19 +176,14 @@ async function mintOne({ core, fetch, now, api, owner, app, repos, sessionName, 
 
   // Every repository an App reads is in one installation (one owner), so
   // the first one finds it.
-  let inst;
-  try {
-    inst = await github({ fetch, api, method: 'GET', path: `/repos/${owner}/${repos[0]}/installation`, auth: jwt });
-  } catch (e) {
-    throw new Error(`${e.message} (is App ${app.clientId} installed on ${owner}/${repos[0]}?)`);
-  }
+  const inst = await github({ fetch, api, method: 'GET', path: `/repos/${owner}/${repos[0]}/installation`, auth: jwt });
   const tok = await github({
     fetch,
     api,
     method: 'POST',
     path: `/app/installations/${inst.id}/access_tokens`,
     auth: jwt,
-    body: { repositories: repos, permissions },
+    body: { repositories: repos, permissions: { contents: 'read' } },
   });
   if (!tok.token) throw new Error(`GitHub gave no token for ${repos.join(',')}`);
   core.setSecret(tok.token);
@@ -226,18 +216,6 @@ module.exports = async ({ core, fetch = globalThis.fetch, now = Date.now, env = 
   }
 };
 
-// One token from one App, for the shared release-tag workflow, which needs
-// a token that GitHub starts tag workflows for (a GITHUB_TOKEN tag starts
-// none) and takes its App from fixed values, not a kms-apps list. Throws;
-// the caller decides how to fail. The token is masked before it returns.
-async function mintToken({ core, fetch = globalThis.fetch, now = Date.now, env = process.env, clientId, roleArn, keyArn, owner, repos, permissions, hint }) {
-  const app = parseApps(`${repos[0]} ${clientId} ${roleArn} ${keyArn}`).get(repos[0]);
-  const api = env.GITHUB_API_URL || 'https://api.github.com';
-  const sessionName = `release-tag-${env.GITHUB_RUN_ID || 'local'}-${env.GITHUB_RUN_ATTEMPT || '1'}`.slice(0, 64);
-  return mintOne({ core, fetch, now, api, owner, app, repos, sessionName, permissions, hint });
-}
-
-module.exports.mintToken = mintToken;
 module.exports.parseApps = parseApps;
 module.exports.groupRepos = groupRepos;
 module.exports.sigv4 = sigv4;

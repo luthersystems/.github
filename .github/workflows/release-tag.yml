@@ -53,17 +53,16 @@ name: Release (tag)
 #   consumers fetch by tag).
 # - app: the GitHub App luther-release-tag creates the release, so the tag
 #   push starts the repo's own tag workflows (an image build, a deploy),
-#   which a GITHUB_TOKEN tag would not. The App's private key is in AWS KMS
-#   and never leaves it (luthersystems/common-infrastructure
-#   github-org-admin/release_tag_app.tf): the job assumes the AWS role
-#   github-actions-release-tag-app with its GitHub OIDC token, has KMS sign
-#   the App's JWT, and trades it for a one-hour token that writes contents of
-#   the calling repo only. The role admits a job on main of any luthersystems
-#   repo (a called workflow's OIDC `sub` is the caller's); the App must be
-#   installed on the calling repo. Nothing is stored in GitHub, and no model
-#   runs. The signing code is go-private-modules' kms-app-token.cjs, read
-#   from this repo at v1 as the notes script is (see below), so it moves with
-#   v1. A dry run mints a Contents: read token, which proves the chain.
+#   which a GITHUB_TOKEN tag would not. The job sends its GitHub OIDC token
+#   (audience luther-release-tag) to the release tag broker
+#   (luthersystems/common-infrastructure github-org-admin/release_tag_app.tf),
+#   which alone can sign for the App, its key being in AWS KMS. The broker
+#   gives a one-hour token that writes contents of the calling repo only,
+#   and only to a job on main whose workflow is this file, called at a v*
+#   tag (@v1) or main, at a commit on this repo's main: a caller that pins
+#   this file by SHA is refused. The App must be installed on the calling
+#   repo. Nothing is stored in GitHub, and no model runs. A dry run asks for
+#   a Contents: read token, which proves the whole chain.
 # - claude-app (legacy, being replaced by app): the official Claude App
 #   creates the release, so the tag push starts the repo's own tag workflows.
 #   The App
@@ -185,6 +184,9 @@ jobs:
       tag: ${{ steps.ver.outputs.tag }}
     env:
       TAG_PREFIX: ${{ inputs.tag_prefix }}
+      # release_token: app. Not secret: the broker checks each caller's OIDC
+      # token. common-infrastructure output release_tag_broker_url.
+      RELEASE_BROKER_URL: TODO-after-apply
     steps:
       - name: Check the release mode
         env:
@@ -194,7 +196,12 @@ jobs:
           NOTES_EXTRA_COMMAND: ${{ inputs.notes_extra_command }}
         run: |
           case "$RELEASE_TOKEN" in
-            github|app|claude-app) ;;
+            github|claude-app) ;;
+            app)
+              # Until common-infrastructure is applied and the App exists,
+              # fail here, not after the CI wait.
+              [[ "$RELEASE_BROKER_URL" == https://*.lambda-url.us-west-2.on.aws/ ]] || {
+                echo "error: release_token: app is not set up yet (no broker URL in release-tag.yml)" >&2; exit 1; } ;;
             *) echo "error: release_token must be github, app or claude-app, not '$RELEASE_TOKEN'" >&2; exit 1 ;;
           esac
           # Refuse a mix that would drop one of the commands without a word,
@@ -476,28 +483,7 @@ jobs:
         run: |
           set -euo pipefail
           bash -c "$(cat "$RUNNER_TEMP/release-command.txt")"
-      # The KMS signing code of go-private-modules, checked out from this
-      # repo at v1 and not ./ (the caller's checkout), for the reasons the
-      # notes script step gives. Also on a dry run, which mints a read token
-      # to prove the role, the key and the App's installation.
-      - name: Check out the App token script
-        if: ${{ inputs.release_token == 'app' }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: luthersystems/.github
-          ref: v1
-          path: .luthersystems-app-token
-          sparse-checkout: actions/go-private-modules
-          persist-credentials: false
-      - name: Keep the App token script out of the caller's checkout
-        if: ${{ inputs.release_token == 'app' }}
-        run: |
-          set -euo pipefail
-          script=.luthersystems-app-token/actions/go-private-modules/kms-app-token.cjs
-          [ -f "$script" ] || { echo "error: $script is missing at luthersystems/.github v1" >&2; exit 1; }
-          cp "$script" "$RUNNER_TEMP/kms-app-token.cjs"
-          rm -rf .luthersystems-app-token
-      # One step mints the token and runs the release command, so the token
+      # One step gets the token and runs the release command, so the token
       # never reaches an output, a file or another step. github-script, not
       # a run step: it brings node on any runner (elps releases on arm).
       - name: Cut the release with the release App
@@ -505,43 +491,52 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           DRY_RUN: ${{ inputs.dry_run }}
-          # Not secret: they name the App, the role and the key. The role
-          # admits only jobs on main, and may only sign (release_tag_app.tf).
-          APP_CLIENT_ID: Iv23li_TODO_FILL_AFTER_APP_CREATION
-          APP_ROLE_ARN: arn:aws:iam::637423319757:role/github-actions-release-tag-app
-          APP_KEY_ARN: arn:aws:kms:us-west-2:637423319757:alias/github-actions/release-tag-app
         with:
           script: |
             const fs = require('node:fs');
             const path = require('node:path');
-            const { mintToken } = require(path.join(process.env.RUNNER_TEMP, 'kms-app-token.cjs'));
-            const [owner, repo] = process.env.GITHUB_REPOSITORY.split('/');
             const dryRun = process.env.DRY_RUN === 'true';
-            let token;
+            let oidc;
             try {
-              token = await mintToken({
-                core,
-                clientId: process.env.APP_CLIENT_ID,
-                roleArn: process.env.APP_ROLE_ARN,
-                keyArn: process.env.APP_KEY_ARN,
-                owner,
-                repos: [repo],
-                // A dry run proves the chain with a token that cannot write.
-                permissions: { contents: dryRun ? 'read' : 'write' },
-                hint: 'The role admits only jobs on main with no environment, and the calling job needs id-token: write (common-infrastructure github-org-admin/release_tag_app.tf).',
-              });
+              oidc = await core.getIDToken('luther-release-tag');
             } catch (e) {
-              core.setFailed(`release App token: ${e.message}`);
+              core.setFailed(`no OIDC token (the calling job needs id-token: write): ${e.message}`);
+              return;
+            }
+            // Retried a few times: the broker is a Lambda, and a cold start
+            // or a GitHub blip should not fail a release whose CI wait is done.
+            let res, body;
+            for (let i = 1; ; i++) {
+              try {
+                res = await fetch(process.env.RELEASE_BROKER_URL, {
+                  method: 'POST',
+                  headers: { authorization: `Bearer ${oidc}`, 'content-type': 'application/json' },
+                  body: JSON.stringify({ dry_run: dryRun }),
+                });
+                body = await res.json().catch(() => ({}));
+                if (res.status < 500 || i === 3) break;
+              } catch (e) {
+                if (i === 3) { core.setFailed(`release tag broker: ${e.message}`); return; }
+              }
+              await new Promise((r) => setTimeout(r, 5000 * i));
+            }
+            if (res.status !== 200 || !body.token) {
+              core.setFailed(`release tag broker refused (HTTP ${res.status}): ${body.error || 'no token'}`);
+              return;
+            }
+            core.setSecret(body.token);
+            if (body.repository !== process.env.GITHUB_REPOSITORY) {
+              core.setFailed(`release tag broker gave a token for ${body.repository}, not ${process.env.GITHUB_REPOSITORY}`);
               return;
             }
             if (dryRun) {
-              core.info(`DRY RUN: minted a read token of the release App for ${owner}/${repo}; a release would use a write token`);
+              core.info(`DRY RUN: the release tag broker gave a read token for ${body.repository}; a release gets a write token`);
               return;
             }
             // The command was built and checked by the step above, from
             // validated values only.
             const cmd = fs.readFileSync(path.join(process.env.RUNNER_TEMP, 'release-command.txt'), 'utf8');
-            const code = await exec.exec('bash', ['-c', cmd], { env: { ...process.env, GH_TOKEN: token }, ignoreReturnCode: true });
+            const code = await exec.exec('bash', ['-c', cmd], { env: { ...process.env, GH_TOKEN: body.token }, ignoreReturnCode: true });
             if (code !== 0) core.setFailed(`the release command exited ${code}`);
       # claude-code-action@v1 bundles a Claude Code CLI that can lag the
       # pinned model: claude-opus-5-5 needs >= 2.1.280 (elps run
