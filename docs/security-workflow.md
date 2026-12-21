@@ -260,7 +260,7 @@ rule gets a warning.
 | `drift-issue` | `true` | the repo tracks scheduled failures another way |
 | `runs-on` | `auto` (see [Runners](#runners)) | the repo needs one fixed runner: a label, or a JSON array such as `["self-hosted","luther-ci-ondemand"]` |
 | `autofix` | `false` | the repo wants Claude to propose fixes for scheduled scan failures (see [Auto-fix](#auto-fix)) |
-| `autofix-model` | `us.anthropic.claude-opus-5-5` | a cheaper or newer Bedrock model is wanted |
+| `autofix-model` | `us.anthropic.claude-opus-5-6` | a cheaper or newer Bedrock model is wanted |
 
 ### Runners
 

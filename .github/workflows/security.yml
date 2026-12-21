@@ -132,7 +132,7 @@ on:
         description: Bedrock model ID for the auto-fix agent.
         type: string
         required: false
-        default: us.anthropic.claude-opus-5-5
+        default: us.anthropic.claude-opus-5-6
       runs-on:
         description: >-
           Runner for every job but autofix (always ubuntu-latest): auto, a
