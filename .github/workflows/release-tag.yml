@@ -190,7 +190,7 @@ jobs:
       TAG_PREFIX: ${{ inputs.tag_prefix }}
       # release_token: app. Not secret: the broker checks each caller's OIDC
       # token. common-infrastructure output release_tag_broker_url.
-      RELEASE_BROKER_URL: unset-until-common-infrastructure-438-applies
+      RELEASE_BROKER_URL: https://i5eoskvyjpm7ct7robdouvzzpa0ellvy.lambda-url.us-west-2.on.aws/
     steps:
       - name: Check the release mode
         env:
