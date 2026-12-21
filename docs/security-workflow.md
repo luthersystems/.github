@@ -172,7 +172,9 @@ JWT and trades the JWT for a token that reads only the repositories in
 that keeps HOME keeps no token. The header is set only for those
 repositories' URLs. Those variables are in the environment of every later
 step of the job, the Claude agent of the autofix job included, so any of
-them can read the private modules until the token expires.
+them can read the private modules until the token expires. A job that
+fetches modules more than an hour after its start runs the action again
+first; the new header replaces the expired one.
 
 Why an App and not deploy keys: a deploy key reads one repository and never
 expires, so six of them were stored across five repos, where any workflow of

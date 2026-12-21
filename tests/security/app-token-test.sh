@@ -111,7 +111,7 @@ if git_step basic license,substrate; then
     fail "basic: a header for another repository"
   genv basic git config --get-urlmatch http.extraheader https://github.com/luthersystems/license-tools/info/refs >/dev/null &&
     fail "basic: a header for a repository whose name starts with license"
-  grep -qx 'GIT_CONFIG_COUNT=8' "$work/basic/env" || fail "basic: GIT_CONFIG_COUNT"
+  grep -qx 'GIT_CONFIG_COUNT=12' "$work/basic/env" || fail "basic: GIT_CONFIG_COUNT"
   [ -s "$work/basic/gitconfig" ] && fail "basic: wrote the global git config"
   grep -rq "$token" "$work/basic/gitconfig" "$work/basic/system" && fail "basic: the token is in a config file"
   grep -q "$token" "$work/basic/log" && fail "basic: the log shows the token"
@@ -127,12 +127,38 @@ printf 'GIT_CONFIG_COUNT=1\nGIT_CONFIG_KEY_0=core.autocrlf\nGIT_CONFIG_VALUE_0=i
 if git_step offset license GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=input; then
   grep -qx 'GIT_CONFIG_KEY_1=url.https://github.com/luthersystems/license.insteadOf' "$work/offset/env" ||
     fail "offset: the first new setting is not number 1"
-  grep -qx 'GIT_CONFIG_COUNT=5' "$work/offset/env" || fail "offset: GIT_CONFIG_COUNT"
+  grep -qx 'GIT_CONFIG_COUNT=7' "$work/offset/env" || fail "offset: GIT_CONFIG_COUNT"
   [ "$(genv offset git config core.autocrlf)" = input ] || fail "offset: the earlier setting was lost"
   [ "$(genv offset git config --get-urlmatch http.extraheader https://github.com/luthersystems/license/info/refs)" = "$header" ] ||
     fail "offset: no header"
 else
   fail "offset: the script failed: $(cat "$work/offset/log")"
+fi
+
+# Pass: a second run (a fresh token, an hour on) replaces the first run's
+# header. git sends every extraheader that matches, so the second run must
+# clear the list (an empty value) before it adds its own; otherwise GitHub
+# would see the expired token beside the new one.
+d="$work/refresh"
+mkdir -p "$d"
+touch "$d/gitconfig" "$d/system"
+cp "$work/basic/env" "$d/pre"
+: >"$d/env"
+mapfile -t first <"$d/pre"
+# A second token whose header has no base64 padding: genv reads the env file
+# with IFS='=', which drops a trailing "=".
+if env "${first[@]}" OWNER=luthersystems TOKEN="${token}23" REPOS=license KEY_DIR="$d/keys" \
+  GIT_CONFIG_GLOBAL="$d/gitconfig" GIT_CONFIG_SYSTEM="$d/system" GITHUB_ENV="$d/env" \
+  bash "$script" git >"$d/log" 2>&1; then
+  newheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${token}23" | base64 -w0)"
+  for k in http.https://github.com/luthersystems/license.extraheader http.https://github.com/luthersystems/license.git.extraheader; do
+    vals="$(genv refresh git config --get-all "$k")"
+    [ "$(printf '%s\n' "$vals" | grep -cx "$header")" = 1 ] || fail "refresh: $k lost the first run's header (test setup)"
+    [ "$(printf '%s\n' "$vals" | tail -n 2 | head -n 1)" = "" ] || fail "refresh: $k is not cleared before the new header"
+    [ "$(printf '%s\n' "$vals" | tail -n 1)" = "$newheader" ] || fail "refresh: $k does not end with the new header"
+  done
+else
+  fail "refresh: the script failed: $(cat "$d/log")"
 fi
 
 expect_git_fail() {
@@ -198,7 +224,7 @@ substrate $token2"; then
   done
   [ "$(genv pairs git config --get-urlmatch http.extraheader https://github.com/luthersystems/substrate.git/info/refs)" = "$header2" ] ||
     fail "pairs: substrate has not the second token"
-  grep -qx 'GIT_CONFIG_COUNT=12' "$work/pairs/env" || fail "pairs: GIT_CONFIG_COUNT"
+  grep -qx 'GIT_CONFIG_COUNT=18' "$work/pairs/env" || fail "pairs: GIT_CONFIG_COUNT"
   grep -q "::add-mask::${header2#AUTHORIZATION: basic }" "$work/pairs/log" || fail "pairs: the second header is not masked"
   grep -q "$token2" "$work/pairs/log" && fail "pairs: the log shows a token"
 else

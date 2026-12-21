@@ -13,6 +13,8 @@ description: Let go fetch the private modules named in GOPRIVATE, with a GitHub 
 #    App's private key is in AWS KMS and never leaves it: the job signs for
 #    it with its GitHub OIDC token, so the job needs id-token: write and
 #    nothing is stored in GitHub (kms-app-token.cjs says why and how).
+#    A job whose module fetches can come more than an hour in runs this
+#    action again before them: the second run's header replaces the first.
 #  - ssh-private-key: read deploy keys, the old way. It stays until every
 #    caller has moved to KMS, then goes.
 
