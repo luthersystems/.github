@@ -186,6 +186,27 @@ else
   fail "rules: the script failed: $(cat "$d/log")"
 fi
 
+# Pass: the KMS path's TOKENS, one token per App, each repository with its
+# own App's token, in one call.
+token2=ghs_secondtoken456
+header2="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$token2" | base64 -w0)"
+if git_step pairs '' TOKEN= REPOS= TOKENS="license,chainidentifier $token
+substrate $token2"; then
+  for r in license chainidentifier; do
+    [ "$(genv pairs git config --get-urlmatch http.extraheader "https://github.com/luthersystems/$r/info/refs")" = "$header" ] ||
+      fail "pairs: $r has not the first token"
+  done
+  [ "$(genv pairs git config --get-urlmatch http.extraheader https://github.com/luthersystems/substrate.git/info/refs)" = "$header2" ] ||
+    fail "pairs: substrate has not the second token"
+  grep -qx 'GIT_CONFIG_COUNT=12' "$work/pairs/env" || fail "pairs: GIT_CONFIG_COUNT"
+  grep -q "::add-mask::${header2#AUTHORIZATION: basic }" "$work/pairs/log" || fail "pairs: the second header is not masked"
+  grep -q "$token2" "$work/pairs/log" && fail "pairs: the log shows a token"
+else
+  fail "pairs: the script failed: $(cat "$work/pairs/log")"
+fi
+expect_git_fail pairs-bad '' TOKEN= REPOS= TOKENS="license $token extra"
+grep -q 'want' "$work/pairs-bad/log" || fail "pairs-bad: wrong reason: $(cat "$work/pairs-bad/log")"
+
 if [ "$fails" -gt 0 ]; then
   echo "$fails failure(s)"
   exit 1

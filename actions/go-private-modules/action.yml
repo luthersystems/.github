@@ -1,32 +1,38 @@
 name: Go private modules
-description: Let go fetch the private modules named in GOPRIVATE, with a GitHub App token or over SSH.
+description: Let go fetch the private modules named in GOPRIVATE, with a GitHub App token signed for in KMS, or over SSH.
 
 # Why: a repo that imports luthersystems/license (a private module) cannot
 # build, so cannot be type-checked or scanned, without it. The proxy does not
 # serve private modules, so go must fetch them with git, with a credential
 # that can read them. With no credential this does nothing, so repos with no
-# private module need no secret.
+# private module need no setup.
 #
-# Two ways, the App first when both are given:
-#  - app-private-key (and app-client-id): a token from the read-only App,
-#    minted for this job, that reads only the GOPRIVATE repositories and
-#    expires in an hour (app-token.sh says why this replaces deploy keys).
+# Two ways, KMS first when both are given:
+#  - kms: true: a token from a read-only GitHub App, minted for this job,
+#    that reads only the GOPRIVATE repositories and expires in an hour. The
+#    App's private key is in AWS KMS and never leaves it: the job signs for
+#    it with its GitHub OIDC token, so the job needs id-token: write and
+#    nothing is stored in GitHub (kms-app-token.cjs says why and how).
 #  - ssh-private-key: read deploy keys, the old way. It stays until every
-#    caller has moved to the App, then goes.
+#    caller has moved to KMS, then goes.
 
 inputs:
-  app-client-id:
+  kms:
     description: >-
-      Client ID of the read-only GitHub App that reads the private modules.
-      Public: it only names the App. Needed with app-private-key.
+      "true" to mint the token from the KMS-held Apps of kms-apps. The job
+      needs id-token: write, and its repository must be one of the App's
+      consumers (common-infrastructure github-org-admin/go_modules_app.tf).
     required: false
-    default: ""
-  app-private-key:
+    default: "false"
+  kms-apps:
     description: >-
-      Private key of that App. When set, the App path is used and
-      ssh-private-key is ignored.
+      Which App reads which repository, one line each:
+      "<repo> <client-id> <role-arn> <kms-key-arn>". Not secret: they name
+      the App, and the role admits only its consumers. The default has
+      every App common-infrastructure makes.
     required: false
-    default: ""
+    default: |
+      license Iv23liYq5grCTG3kfonT arn:aws:iam::637423319757:role/github-actions-go-modules-license arn:aws:kms:us-west-2:637423319757:alias/github-actions/go-modules-app/license
   ssh-private-key:
     description: >-
       SSH key (or keys, one after another) that can read the private modules.
@@ -37,8 +43,8 @@ inputs:
     default: ""
   goprivate:
     description: >-
-      GOPRIVATE value, the module paths go fetches directly. With the App,
-      each github.com entry must name a repository, not a pattern.
+      GOPRIVATE value, the module paths go fetches directly. With kms, each
+      github.com entry must name a repository, not a pattern.
     required: false
     default: github.com/luthersystems/license
 
@@ -49,48 +55,53 @@ runs:
       id: key
       shell: bash
       env:
-        APP_KEY: ${{ inputs.app-private-key }}
-        APP_ID: ${{ inputs.app-client-id }}
+        KMS: ${{ inputs.kms }}
         KEY: ${{ inputs.ssh-private-key }}
       run: |
-        if [ -n "$APP_KEY" ]; then
-          if [ -z "$APP_ID" ]; then
-            echo "::error::app-private-key is set but app-client-id is not"
-            exit 1
-          fi
-          echo "mode=app" >>"$GITHUB_OUTPUT"
+        if [ "$KMS" = true ]; then
+          echo "mode=kms" >>"$GITHUB_OUTPUT"
         elif [ -n "$KEY" ]; then
           echo "mode=ssh" >>"$GITHUB_OUTPUT"
         else
           echo "mode=none" >>"$GITHUB_OUTPUT"
         fi
 
-    # The App path.
+    # The KMS path.
     - name: Name the repositories the token reads
       id: repos
-      if: steps.key.outputs.mode == 'app'
+      if: steps.key.outputs.mode == 'kms'
       shell: bash
       env:
         GOPRIVATE_IN: ${{ inputs.goprivate }}
         OWNER: ${{ github.repository_owner }}
         REPOSITORY: ${{ github.repository }}
-      run: bash "$GITHUB_ACTION_PATH/app-token.sh" repos
+      # The script's path from here, not from github.action_path: in a job
+      # with a container, github.action_path is the host's path, which the
+      # container does not have; $GITHUB_ACTION_PATH in a run step is the
+      # container's (actions/runner#716).
+      run: |
+        bash "$GITHUB_ACTION_PATH/app-token.sh" repos
+        echo "script=$GITHUB_ACTION_PATH/kms-app-token.cjs" >>"$GITHUB_OUTPUT"
+    # github-script, not a run step: this needs node, and the job may run in
+    # a build container that has none (github-script brings the runner's).
     - name: Mint a read token for the private modules
       id: token
-      if: steps.key.outputs.mode == 'app' && steps.repos.outputs.repositories != ''
-      uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+      if: steps.key.outputs.mode == 'kms' && steps.repos.outputs.repositories != ''
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      env:
+        KMS_APPS: ${{ inputs.kms-apps }}
+        REPOS: ${{ steps.repos.outputs.repositories }}
+        OWNER: ${{ github.repository_owner }}
+        KMS_SCRIPT: ${{ steps.repos.outputs.script }}
       with:
-        client-id: ${{ inputs.app-client-id }}
-        private-key: ${{ inputs.app-private-key }}
-        owner: ${{ github.repository_owner }}
-        repositories: ${{ steps.repos.outputs.repositories }}
-        permission-contents: read
+        script: |
+          const run = require(process.env.KMS_SCRIPT);
+          await run({ core });
     - name: Point git at the token for those repositories
-      if: steps.key.outputs.mode == 'app' && steps.repos.outputs.repositories != ''
+      if: steps.key.outputs.mode == 'kms' && steps.repos.outputs.repositories != ''
       shell: bash
       env:
-        TOKEN: ${{ steps.token.outputs.token }}
-        REPOS: ${{ steps.repos.outputs.repositories }}
+        TOKENS: ${{ steps.token.outputs.tokens }}
         OWNER: ${{ github.repository_owner }}
       run: bash "$GITHUB_ACTION_PATH/app-token.sh" git
 

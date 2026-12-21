@@ -158,34 +158,29 @@ on:
         required: false
         default: true
       goprivate:
-        description: GOPRIVATE. The modules it names are fetched with the GO_MODULES_APP_PRIVATE_KEY App token (then each entry must name a repository, not a pattern), or over SSH with SSH_PRIVATE_KEY.
+        description: GOPRIVATE. The modules it names are fetched with a KMS-signed App token when go-modules-kms is true (then each entry must name a repository, not a pattern), or over SSH with SSH_PRIVATE_KEY.
         type: string
         required: false
         default: github.com/luthersystems/license
-      go-modules-app-client-id:
+      go-modules-kms:
         description: >-
-          Client ID of the read-only GitHub App that reads the private Go
-          modules in goprivate (public; it only names the App). Used with
-          the GO_MODULES_APP_PRIVATE_KEY secret. The default is
-          luther-go-modules-read (App ID 6319325), so callers pass only the
-          secret.
-        type: string
+          Fetch the private Go modules in goprivate with a token from a
+          read-only GitHub App whose key is in AWS KMS, signed for with the
+          job's OIDC token, so no secret is needed. The caller job must grant
+          id-token: write, and the repository must be one of the App's
+          consumers (common-infrastructure github-org-admin/go_modules_app.tf).
+          Wins over SSH_PRIVATE_KEY.
+        type: boolean
         required: false
-        default: Iv23liYq5grCTG3kfonT
+        default: false
     secrets:
-      GO_MODULES_APP_PRIVATE_KEY:
-        description: >-
-          Private key of the read-only GitHub App that reads the private Go
-          modules in goprivate. Replaces SSH_PRIVATE_KEY: each job mints a
-          one-hour token that reads only those repositories. Needed only by
-          repos that import one.
-        required: false
       SSH_PRIVATE_KEY:
         description: SSH key that can read the private Go modules in goprivate. Needed only by repos that import one.
         required: false
 
-permissions:
-  contents: read
+# No workflow-level permissions: each job sets its own, but the ones that
+# fetch the private Go modules, which inherit the caller's (id-token: write
+# for go-modules-kms).
 
 jobs:
   # Docs-only PRs skip the measurement, and the required check still
@@ -195,6 +190,8 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
     outputs:
       skip: ${{ steps.classify.outputs.skip }}
     steps:
@@ -228,9 +225,11 @@ jobs:
     if: needs.changes.outputs.skip != 'true'
     runs-on: ${{ fromJSON(startsWith(inputs.runs-on, '[') && inputs.runs-on || toJSON(inputs.runs-on)) }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
-    permissions:
-      contents: read
-      pull-requests: write # the PR comment
+    # No permissions key: this job fetches the private modules, and with
+    # go-modules-kms that needs id-token: write, which a job of a reusable
+    # workflow may only inherit (see the note above jobs: in security.yml).
+    # So it gets what the caller job grants, which must include
+    # pull-requests: write for the PR comment.
     steps:
       - name: Check out the PR
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -251,8 +250,7 @@ jobs:
           persist-credentials: false
       - uses: luthersystems/.github/actions/go-private-modules@v1
         with:
-          app-client-id: ${{ inputs.go-modules-app-client-id }}
-          app-private-key: ${{ secrets.GO_MODULES_APP_PRIVATE_KEY }}
+          kms: ${{ inputs.go-modules-kms }}
           ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
           goprivate: ${{ inputs.goprivate }}
       # Both arms build with the PR arm's Go, so the toolchain is not part of
@@ -297,6 +295,8 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
     steps:
       - name: Sum up the jobs
         env:
