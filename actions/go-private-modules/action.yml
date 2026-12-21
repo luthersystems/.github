@@ -36,6 +36,7 @@ inputs:
     default: |
       license Iv23liYq5grCTG3kfonT arn:aws:iam::637423319757:role/github-actions-go-modules-license arn:aws:kms:us-west-2:637423319757:alias/github-actions/go-modules-app/license
       substrate Iv23lioplFuGFzGIqrdV arn:aws:iam::637423319757:role/github-actions-go-modules-substrate arn:aws:kms:us-west-2:637423319757:alias/github-actions/go-modules-app/substrate
+      lutherauth Iv23li1fiaMcQdiwy1pI arn:aws:iam::637423319757:role/github-actions-go-modules-lutherauth arn:aws:kms:us-west-2:637423319757:alias/github-actions/go-modules-app/lutherauth
   ssh-private-key:
     description: >-
       SSH key (or keys, one after another) that can read the private modules.
