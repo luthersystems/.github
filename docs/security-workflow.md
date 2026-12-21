@@ -137,9 +137,6 @@ jobs:
       issues: write # the security-drift issue on scheduled runs
     uses: luthersystems/.github/.github/workflows/security.yml@v1
     # Only a repo that imports a private module (luthersystems/license):
-    # with:
-    #   # Public: it only names the App. Both lines, or every Go job fails.
-    #   go-modules-app-client-id: <the App's client ID>
     # secrets:
     #   # The read-only App that reads private modules (see "Private Go
     #   # modules" in security-workflow.md). These jobs run on the shared
@@ -160,8 +157,8 @@ or `substrate` for libmxf) passes a credential, and the shared
 
 **The App (use this).** One read-only GitHub App has Contents: read and is
 installed only on the private module repositories. The caller passes its
-private key as `GO_MODULES_APP_PRIVATE_KEY` and its client ID as the
-`go-modules-app-client-id` input. Each job mints a token with
+private key as `GO_MODULES_APP_PRIVATE_KEY`; the `go-modules-app-client-id`
+input defaults to that App, `luther-go-modules-read`. Each job mints a token with
 `actions/create-github-app-token` that reads only the repositories in
 `goprivate` (less the caller's own repository) and expires in an hour. Git
 gets the token through `GIT_CONFIG_*` variables, not a git config file, so a
@@ -174,8 +171,10 @@ Why an App and not deploy keys: a deploy key reads one repository and never
 expires, so six of them were stored across five repos. One App key replaces
 them all and is one rotation, and a token taken from a job is useless an
 hour later. The trade-off: every job that gets the App key can mint a token
-for every repository the App is installed on (license and substrate), where
-a deploy key read one. On the shared luther-ci runners, where a job from
+for every repository the App is installed on, whatever its workflow asks
+for. So `luther-go-modules-read` is installed on license only, the module
+four of the five consumers read; a repository that also reads substrate
+(libmxf) needs a second App that only it holds. On the shared luther-ci runners, where a job from
 another repo could read a key, that is the larger loss if a key leaks; keep
 the App installed on the private module repositories only.
 
@@ -229,7 +228,7 @@ rule gets a warning.
 | `gosec` | `true` | never, unless gosec cannot type-check the repo yet |
 | `osv-exclude` | none | a directory holds test lockfiles with known vulnerabilities |
 | `goprivate` | `github.com/luthersystems/license` | the repo imports another private module |
-| `go-modules-app-client-id` | none | the repo passes `GO_MODULES_APP_PRIVATE_KEY`: the App's client ID |
+| `go-modules-app-client-id` | `Iv23liYq5grCTG3kfonT` (luther-go-modules-read) | never, unless the repo's modules are read by another App |
 | `iac` | `true` | never, unless the repo's infrastructure files are scanned another way |
 | `trivy-exemptions` | `.github/security/trivy-exemptions.txt` | the repo keeps its exemptions elsewhere |
 | `trivy-skip-dirs` | none (`node_modules`, `.terraform`, `vendor` and `testdata` always) | a directory holds fixtures that are insecure on purpose |

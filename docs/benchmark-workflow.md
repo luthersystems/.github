@@ -64,9 +64,6 @@ jobs:
       pull-requests: write # the PR comment
     uses: luthersystems/.github/.github/workflows/benchmark.yml@v1
     # A repo that imports a private module (luthersystems/license):
-    # with:
-    #   # Public: it only names the App. Both lines, or every Go job fails.
-    #   go-modules-app-client-id: <the App's client ID>
     # secrets:
     #   # The read-only App that reads private modules (see "Private Go
     #   # modules" in security-workflow.md). These jobs run on the shared
@@ -101,7 +98,7 @@ reports.
 | `benchgate-version` | `v1.85.0` | never; change the default here |
 | `comment` | `true` | the repo does not want the PR comment |
 | `goprivate` | `github.com/luthersystems/license` | the repo imports another private module |
-| `go-modules-app-client-id` | none | the repo passes `GO_MODULES_APP_PRIVATE_KEY`: the App's client ID |
+| `go-modules-app-client-id` | `Iv23liYq5grCTG3kfonT` (luther-go-modules-read) | never, unless the repo's modules are read by another App |
 
 ## Moving elps and substrate
 
