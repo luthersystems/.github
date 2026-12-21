@@ -188,7 +188,12 @@ per set of repositories read, and only libmxf may sign for the substrate one.
 Why the jobs that fetch modules inherit the caller's permissions: a job of a
 reusable workflow that asks for a permission the caller did not grant stops
 the whole workflow at startup, even when it would be skipped. So those jobs
-cannot ask for `id-token: write`; they take what the caller job grants.
+cannot ask for `id-token: write`; they take what the caller job grants,
+with or without `go-modules-kms`. That gives the PR's code no more than its
+author has: a same-repo PR's author can already write to the repository
+and its issues, and a fork's or Dependabot's run gets a read-only token and
+no OIDC token whatever the caller grants. Still, grant the caller job only
+what the workflow's docs ask for.
 
 Why not GitHub's App federation (no key at all): a federation policy trusts
 one workflow file on one branch, and these jobs run on PR refs, from this
@@ -366,8 +371,11 @@ jobs:
       autofix: true
 ```
 
-`id-token: write` also applies to the caller's pull request runs, but only
-the `autofix` job can use it, and that job runs only on the default branch.
+`id-token: write` also applies to the caller's pull request runs. The
+`autofix` job runs only on the default branch, and govulncheck and gosec
+inherit it too (for `go-modules-kms`, "Private Go modules" above). On a PR
+their OIDC token names the pull_request event, which the Bedrock and Claude
+App roles refuse; only the go-modules role accepts it.
 
 To test it, run the Security workflow by hand from `main`
 (`workflow_dispatch`). The `autofix` job runs only when a scan fails.

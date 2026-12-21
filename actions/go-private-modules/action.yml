@@ -75,7 +75,13 @@ runs:
         GOPRIVATE_IN: ${{ inputs.goprivate }}
         OWNER: ${{ github.repository_owner }}
         REPOSITORY: ${{ github.repository }}
-      run: bash "$GITHUB_ACTION_PATH/app-token.sh" repos
+      # The script's path from here, not from github.action_path: in a job
+      # with a container, github.action_path is the host's path, which the
+      # container does not have; $GITHUB_ACTION_PATH in a run step is the
+      # container's (actions/runner#716).
+      run: |
+        bash "$GITHUB_ACTION_PATH/app-token.sh" repos
+        echo "script=$GITHUB_ACTION_PATH/kms-app-token.cjs" >>"$GITHUB_OUTPUT"
     # github-script, not a run step: this needs node, and the job may run in
     # a build container that has none (github-script brings the runner's).
     - name: Mint a read token for the private modules
@@ -86,7 +92,7 @@ runs:
         KMS_APPS: ${{ inputs.kms-apps }}
         REPOS: ${{ steps.repos.outputs.repositories }}
         OWNER: ${{ github.repository_owner }}
-        KMS_SCRIPT: ${{ github.action_path }}/kms-app-token.cjs
+        KMS_SCRIPT: ${{ steps.repos.outputs.script }}
       with:
         script: |
           const run = require(process.env.KMS_SCRIPT);
