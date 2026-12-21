@@ -65,8 +65,12 @@ jobs:
     uses: luthersystems/.github/.github/workflows/benchmark.yml@v1
     # A repo that imports a private module (luthersystems/license):
     # secrets:
-    #   # A read-only deploy key: these jobs run on the shared luther-ci
-    #   # runners, where a job from another repo could read a key.
+    #   # The read-only App that reads private modules (see "Private Go
+    #   # modules" in security-workflow.md), with its client ID as the
+    #   # go-modules-app-client-id input. These jobs run on the shared
+    #   # luther-ci runners, where a job from another repo could read a key.
+    #   GO_MODULES_APP_PRIVATE_KEY: ${{ secrets.GO_MODULES_APP_PRIVATE_KEY }}
+    #   # Or, until the repo moves, a read-only deploy key:
     #   SSH_PRIVATE_KEY: ${{ secrets.LICENSE_DEPLOY_KEY }}
 ```
 
@@ -95,6 +99,7 @@ reports.
 | `benchgate-version` | `v1.85.0` | never; change the default here |
 | `comment` | `true` | the repo does not want the PR comment |
 | `goprivate` | `github.com/luthersystems/license` | the repo imports another private module |
+| `go-modules-app-client-id` | none | the repo passes `GO_MODULES_APP_PRIVATE_KEY`: the App's client ID |
 
 ## Moving elps and substrate
 

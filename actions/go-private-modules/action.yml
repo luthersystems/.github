@@ -1,12 +1,32 @@
 name: Go private modules
-description: Let go fetch the private modules named in GOPRIVATE over SSH.
+description: Let go fetch the private modules named in GOPRIVATE, with a GitHub App token or over SSH.
 
 # Why: a repo that imports luthersystems/license (a private module) cannot
 # build, so cannot be type-checked or scanned, without it. The proxy does not
-# serve private modules, so go must fetch them with git over SSH. With no key
-# this does nothing, so repos with no private module need no secret.
+# serve private modules, so go must fetch them with git, with a credential
+# that can read them. With no credential this does nothing, so repos with no
+# private module need no secret.
+#
+# Two ways, the App first when both are given:
+#  - app-private-key (and app-client-id): a token from the read-only App,
+#    minted for this job, that reads only the GOPRIVATE repositories and
+#    expires in an hour (app-token.sh says why this replaces deploy keys).
+#  - ssh-private-key: read deploy keys, the old way. It stays until every
+#    caller has moved to the App, then goes.
 
 inputs:
+  app-client-id:
+    description: >-
+      Client ID of the read-only GitHub App that reads the private modules.
+      Public: it only names the App. Needed with app-private-key.
+    required: false
+    default: ""
+  app-private-key:
+    description: >-
+      Private key of that App. When set, the App path is used and
+      ssh-private-key is ignored.
+    required: false
+    default: ""
   ssh-private-key:
     description: >-
       SSH key (or keys, one after another) that can read the private modules.
@@ -23,27 +43,76 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Check for an SSH key
+    - name: Pick the credential
       id: key
       shell: bash
       env:
+        APP_KEY: ${{ inputs.app-private-key }}
+        APP_ID: ${{ inputs.app-client-id }}
         KEY: ${{ inputs.ssh-private-key }}
-      run: echo "present=$([ -n "$KEY" ] && echo true || echo false)" >>"$GITHUB_OUTPUT"
+      run: |
+        if [ -n "$APP_KEY" ]; then
+          if [ -z "$APP_ID" ]; then
+            echo "::error::app-private-key is set but app-client-id is not"
+            exit 1
+          fi
+          echo "mode=app" >>"$GITHUB_OUTPUT"
+        elif [ -n "$KEY" ]; then
+          echo "mode=ssh" >>"$GITHUB_OUTPUT"
+        else
+          echo "mode=none" >>"$GITHUB_OUTPUT"
+        fi
+
+    # The App path.
+    - name: Name the repositories the token reads
+      id: repos
+      if: steps.key.outputs.mode == 'app'
+      shell: bash
+      env:
+        GOPRIVATE_IN: ${{ inputs.goprivate }}
+        OWNER: ${{ github.repository_owner }}
+        REPOSITORY: ${{ github.repository }}
+      run: bash "$GITHUB_ACTION_PATH/app-token.sh" repos
+    - name: Mint a read token for the private modules
+      id: token
+      if: steps.key.outputs.mode == 'app' && steps.repos.outputs.repositories != ''
+      uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+      with:
+        client-id: ${{ inputs.app-client-id }}
+        private-key: ${{ inputs.app-private-key }}
+        owner: ${{ github.repository_owner }}
+        repositories: ${{ steps.repos.outputs.repositories }}
+        permission-contents: read
+    - name: Point git at the token for those repositories
+      if: steps.key.outputs.mode == 'app' && steps.repos.outputs.repositories != ''
+      shell: bash
+      env:
+        TOKEN: ${{ steps.token.outputs.token }}
+        REPOS: ${{ steps.repos.outputs.repositories }}
+        OWNER: ${{ github.repository_owner }}
+      run: bash "$GITHUB_ACTION_PATH/app-token.sh" git
+
+    # The SSH path.
     # Keys that each name their repository: a deploy key from Terraform has no
     # comment, so webfactory/ssh-agent cannot tell two of them apart.
     - name: Set up keys tagged with their repository
       id: tagged
-      if: steps.key.outputs.present == 'true'
+      if: steps.key.outputs.mode == 'ssh'
       shell: bash
       env:
         KEYS: ${{ inputs.ssh-private-key }}
       run: bash "$GITHUB_ACTION_PATH/tagged-keys.sh"
-    - if: steps.key.outputs.present == 'true' && steps.tagged.outputs.tagged != 'true'
+    - if: steps.key.outputs.mode == 'ssh' && steps.tagged.outputs.tagged != 'true'
       uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
       with:
         ssh-private-key: ${{ inputs.ssh-private-key }}
-    - name: Fetch private modules over SSH
-      if: steps.key.outputs.present == 'true'
+    - name: Rewrite GitHub URLs to SSH
+      if: steps.key.outputs.mode == 'ssh'
+      shell: bash
+      run: git config --global url."git@github.com:".insteadOf "https://github.com/"
+
+    - name: Fetch private modules directly
+      if: steps.key.outputs.mode != 'none'
       shell: bash
       env:
         GOPRIVATE_IN: ${{ inputs.goprivate }}
@@ -54,4 +123,3 @@ runs:
       run: |
         echo "GOPRIVATE=$GOPRIVATE_IN" >>"$GITHUB_ENV"
         echo "GIT_LFS_SKIP_SMUDGE=1" >>"$GITHUB_ENV"
-        git config --global url."git@github.com:".insteadOf "https://github.com/"

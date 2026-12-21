@@ -138,13 +138,52 @@ jobs:
     uses: luthersystems/.github/.github/workflows/security.yml@v1
     # Only a repo that imports a private module (luthersystems/license):
     # secrets:
-    #   # A read-only deploy key: these jobs run on the shared luther-ci
-    #   # runners, where a job from another repo could read a key.
+    #   # The read-only App that reads private modules (see "Private Go
+    #   # modules" in security-workflow.md), with its client ID as the
+    #   # go-modules-app-client-id input. These jobs run on the shared
+    #   # luther-ci runners, where a job from another repo could read a key.
+    #   GO_MODULES_APP_PRIVATE_KEY: ${{ secrets.GO_MODULES_APP_PRIVATE_KEY }}
+    #   # Or, until the repo moves, a read-only deploy key:
     #   SSH_PRIVATE_KEY: ${{ secrets.LICENSE_DEPLOY_KEY }}
 ```
 
 The caller's job id must be `security`, so the check is named
 `security / result` in every repo.
+
+### Private Go modules
+
+A repo that imports a private module (`github.com/luthersystems/license`,
+or `substrate` for libmxf) passes a credential, and the shared
+`go-private-modules` action lets go fetch the modules named in `goprivate`.
+
+**The App (use this).** One read-only GitHub App has Contents: read and is
+installed only on the private module repositories. The caller passes its
+private key as `GO_MODULES_APP_PRIVATE_KEY` and its client ID as the
+`go-modules-app-client-id` input. Each job mints a token with
+`actions/create-github-app-token` that reads only the repositories in
+`goprivate` (less the caller's own repository) and expires in an hour. Git
+gets the token through `GIT_CONFIG_*` variables, not a git config file, so a
+self-hosted runner that keeps HOME keeps no token; the header is only set
+for those repositories' URLs. Those variables are in the environment of
+every later step of the job, the Claude agent of the autofix job included,
+so any of them can read the private modules until the token expires.
+
+Why an App and not deploy keys: a deploy key reads one repository and never
+expires, so six of them were stored across five repos. One App key replaces
+them all and is one rotation, and a token taken from a job is useless an
+hour later. The trade-off: every job that gets the App key can mint a token
+for every repository the App is installed on (license and substrate), where
+a deploy key read one. On the shared luther-ci runners, where a job from
+another repo could read a key, that is the larger loss if a key leaks; keep
+the App installed on the private module repositories only.
+
+Why not App federation (no stored key): a federation policy trusts one
+workflow file on one branch, and these jobs run on PR refs, from this shared
+workflow in many repos, and on Dependabot PRs. A run on a Dependabot PR sees only Dependabot secrets, so the key is
+stored as one too (common-infrastructure Terraform writes both).
+
+**Deploy keys (being retired).** When no App key is passed, the action uses
+`SSH_PRIVATE_KEY` as before.
 
 A deploy key reads one repository. A repo whose private modules are in two
 repositories (libmxf reads substrate and license) passes one key for each in
@@ -176,6 +215,7 @@ rule gets a warning.
 | `gosec` | `true` | never, unless gosec cannot type-check the repo yet |
 | `osv-exclude` | none | a directory holds test lockfiles with known vulnerabilities |
 | `goprivate` | `github.com/luthersystems/license` | the repo imports another private module |
+| `go-modules-app-client-id` | none | the repo passes `GO_MODULES_APP_PRIVATE_KEY`: the App's client ID |
 | `iac` | `true` | never, unless the repo's infrastructure files are scanned another way |
 | `trivy-exemptions` | `.github/security/trivy-exemptions.txt` | the repo keeps its exemptions elsewhere |
 | `trivy-skip-dirs` | none (`node_modules`, `.terraform`, `vendor` and `testdata` always) | a directory holds fixtures that are insecure on purpose |
