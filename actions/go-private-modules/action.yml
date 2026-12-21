@@ -36,7 +36,9 @@ inputs:
     required: false
     default: ""
   goprivate:
-    description: GOPRIVATE value, the module paths go fetches directly.
+    description: >-
+      GOPRIVATE value, the module paths go fetches directly. With the App,
+      each github.com entry must name a repository, not a pattern.
     required: false
     default: github.com/luthersystems/license
 

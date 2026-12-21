@@ -111,7 +111,7 @@ on:
         required: false
         default: v1.85.0
       goprivate:
-        description: GOPRIVATE for the Go jobs. The modules it names are fetched with the GO_MODULES_APP_PRIVATE_KEY App token, or over SSH with SSH_PRIVATE_KEY.
+        description: GOPRIVATE for the Go jobs. The modules it names are fetched with the GO_MODULES_APP_PRIVATE_KEY App token (then each entry must name a repository, not a pattern), or over SSH with SSH_PRIVATE_KEY.
         type: string
         required: false
         default: github.com/luthersystems/license

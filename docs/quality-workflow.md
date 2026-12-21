@@ -158,10 +158,12 @@ jobs:
     #   api-break: true
     # A repo that imports a private module (luthersystems/license), or whose
     # markers name issues in other private repos:
+    # with:
+    #   # Public: it only names the App. Both lines, or every Go job fails.
+    #   go-modules-app-client-id: <the App's client ID>
     # secrets:
     #   # The read-only App that reads private modules (see "Private Go
-    #   # modules" in security-workflow.md), with its client ID as the
-    #   # go-modules-app-client-id input. These jobs run on the shared
+    #   # modules" in security-workflow.md). These jobs run on the shared
     #   # luther-ci runners, where a job from another repo could read a key.
     #   GO_MODULES_APP_PRIVATE_KEY: ${{ secrets.GO_MODULES_APP_PRIVATE_KEY }}
     #   # Or, until the repo moves, a read-only deploy key:

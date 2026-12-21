@@ -137,10 +137,12 @@ jobs:
       issues: write # the security-drift issue on scheduled runs
     uses: luthersystems/.github/.github/workflows/security.yml@v1
     # Only a repo that imports a private module (luthersystems/license):
+    # with:
+    #   # Public: it only names the App. Both lines, or every Go job fails.
+    #   go-modules-app-client-id: <the App's client ID>
     # secrets:
     #   # The read-only App that reads private modules (see "Private Go
-    #   # modules" in security-workflow.md), with its client ID as the
-    #   # go-modules-app-client-id input. These jobs run on the shared
+    #   # modules" in security-workflow.md). These jobs run on the shared
     #   # luther-ci runners, where a job from another repo could read a key.
     #   GO_MODULES_APP_PRIVATE_KEY: ${{ secrets.GO_MODULES_APP_PRIVATE_KEY }}
     #   # Or, until the repo moves, a read-only deploy key:
@@ -181,6 +183,18 @@ Why not App federation (no stored key): a federation policy trusts one
 workflow file on one branch, and these jobs run on PR refs, from this shared
 workflow in many repos, and on Dependabot PRs. A run on a Dependabot PR sees only Dependabot secrets, so the key is
 stored as one too (common-infrastructure Terraform writes both).
+
+Two limits of the App path. `goprivate` must name each repository
+(`github.com/luthersystems/license`), not a pattern such as
+`github.com/luthersystems/*`: the token is minted for named repositories,
+and the action fails on a pattern rather than guess. And the token lasts one
+hour from when the job mints it, where a deploy key never expired. The scan
+and lint jobs fetch their modules in their first minutes, and the
+benchmark's first round builds both arms. The autofix agent fetches when it
+first builds, early in its run; a private module it first needs after an
+hour (a new license version picked late in a long run) fails to download,
+and the fix PR is not opened. A new step that fetches late needs its own
+token.
 
 **Deploy keys (being retired).** When no App key is passed, the action uses
 `SSH_PRIVATE_KEY` as before.
