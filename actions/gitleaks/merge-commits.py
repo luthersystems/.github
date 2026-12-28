@@ -57,8 +57,12 @@ def blobs(ids):
 
 
 def is_bare_armour(line):
-    """Whether a line starts or ends a private key and holds nothing of it."""
-    return ARMOUR.search(line) and not KEY_BODY.search(ARMOUR.sub(b"\n", line))
+    """Whether a line starts or ends a private key and holds nothing of it.
+
+    Not a line with both markers: that is a whole key, or a made-up one, and is
+    old when a parent has it.
+    """
+    return len(ARMOUR.findall(line)) == 1 and not KEY_BODY.search(ARMOUR.sub(b"\n", line))
 
 
 def is_file(mode):

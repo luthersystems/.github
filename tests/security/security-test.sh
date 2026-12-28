@@ -407,7 +407,8 @@ expect fail "gitleaks: a key that a merge takes from a binary file is found" "fo
 # Rare shapes that must not fail a clean merge: a private key on one line, a
 # path that starts with a colon, and a commit message with a huge line.
 git checkout -q -b odd "$tip"
-{ seq 1 9; printf '{"private_key": "%s\\n%s\\n%s"}\n' "$pem_begin" "$(openssl rand -hex 90)" "$pem_end"; seq 11 20; } >sa.json
+{ seq 1 9; printf '{"private_key": "%s\\n%s\\n%s"}\n' "$pem_begin" "$(openssl rand -hex 90)" "$pem_end"
+  echo "pem := \"$pem_begin\\nnot a key, only text for a test that is long enough to match the rule of gitleaks\\n$pem_end\""; seq 11 20; } >sa.json
 git add . && git commit -qm odd
 git checkout -q -b odd-main && sed -i 's/^20$/main/' sa.json && echo x >:memory: && git add . && git commit -qm odd-main
 git checkout -q -b odd-side odd && sed -i 's/^1$/side/' sa.json && head -c 70000 /dev/zero | tr '\0' m | git commit -qaF -
