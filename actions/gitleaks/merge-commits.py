@@ -11,7 +11,7 @@ the whole other branch with its old, already handled findings. git's own merge
 diffs do not work either: gitleaks cannot parse the combined one, and
 --remerge-diff has none for a merge of three branches and holds notes that
 gitleaks takes for the start of a commit. So the parent of MADE is the merge
-itself with each new line blanked. The paths and line numbers of a finding are
+itself with each new line replaced. The paths and line numbers of a finding are
 then those of the merge.
 
 Why Python: a shell needs several git processes for each file, and a merge of
@@ -19,8 +19,12 @@ Why Python: a shell needs several git processes for each file, and a merge of
 """
 
 import os
+import re
 import subprocess
 import sys
+
+# The first or last line of a private key, with nothing of the key on it.
+ARMOUR = re.compile(rb"\W*(BEGIN|END)[ A-Z0-9_-]*PRIVATE KEY( BLOCK)?\W*")
 
 
 def git(*args, stdin=b""):
@@ -32,6 +36,13 @@ def fields(line):
     count = len(line) - len(line.lstrip(b":")) + 1
     words = line.lstrip(b":").split(b" ")
     return words[:count], words[count : 2 * count]
+
+
+def raw_diff(*args):
+    """Yield (modes, blob IDs, path) for each file of a raw diff."""
+    out = git("diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-commit-id", *args).split(b"\0")
+    for entry, path in zip(out[::2], out[1::2]):
+        yield (*fields(entry), path)
 
 
 def blobs(ids):
@@ -57,34 +68,30 @@ def old_lines(sha, parents):
     """
     ids = set()
     for parent in parents:
-        for entry in git("diff-tree", "-r", "-z", "--no-renames", parent, sha).split(b"\0"):
-            if entry.startswith(b":"):
-                modes, shas = fields(entry)
-                if is_file(modes[0]):
-                    ids.add(shas[0])
+        for modes, shas, _ in raw_diff(parent, sha):
+            if is_file(modes[0]):
+                ids.add(shas[0])
     lines = set()
     for data in blobs(sorted(ids)):
         lines.update(data.split(b"\n"))
     # The first and last line of a private key are the same in every key, and
     # gitleaks needs them to see a new one.
-    return {line for line in lines if b"PRIVATE KEY" not in line}
+    return {line for line in lines if not ARMOUR.fullmatch(line)}
 
 
 def make(sha, parents, index):
     # The files that differ from every parent. A file taken from one parent was
     # read in the commit it came from.
-    raw = git("diff-tree", "-r", "-c", "-z", "--raw", "--no-commit-id", sha).split(b"\0")
-    files = []
-    for entry, path in zip(raw[::2], raw[1::2]):
-        modes, shas = fields(entry)
-        if is_file(modes[-1]):
-            files.append((modes[-1], shas[-1], path))
+    files = [(modes[-1], shas[-1], path) for modes, shas, path in raw_diff("-c", sha) if is_file(modes[-1])]
     if not files:
         return None
     old = old_lines(sha, parents)
     changed = []
     for (mode, _, path), data in zip(files, blobs([f[1] for f in files])):
-        base = b"\n".join(line if line in old else b"" for line in data.split(b"\n"))
+        # Each new line gets its own text. Were they all empty, git could match
+        # them with real empty lines and show old lines as moved, so as new.
+        lines = enumerate(data.split(b"\n"))
+        base = b"\n".join(line if line in old or not line else b"new line %d" % n for n, line in lines)
         if base != data:
             changed.append((mode, path, base))
     if not changed:

@@ -29,7 +29,9 @@
 # secret with no trace in the log.
 #
 # Not covered in a PR or push:
-#   - a file with a NUL byte, which git takes for binary. `git log --text`
+#   - a UTF-16 file. The scheduled scan does not find a key in it either,
+#     because gitleaks matches bytes and does not decode it.
+#   - any other file with a NUL byte, which git takes for binary. `git log --text`
 #     would show it, but a scan of one 40 MB program then took 4 minutes and
 #     reported random bytes as keys. The scheduled scan reads such files,
 #     except programs, archives, databases and PDFs.
@@ -37,6 +39,9 @@
 #     diff holds only the new lines, and gitleaks knows such a key by its BEGIN
 #     line. The scheduled scan of the whole files finds it.
 #   - .gitleaks.toml, which gitleaks never scans.
+#   - a key that moves out of a path that .gitleaks.toml allows: by a rename,
+#     which has no new lines, or by a merge that repeats a line of such a file.
+#     The scheduled scan finds it.
 #
 # A false positive goes in an allowlist in the repo's .gitleaks.toml that
 # matches its value, or in .gitleaksignore as file:rule:line, which also lets a
@@ -133,11 +138,17 @@ EOF
   chmod +x "$tmp/bin/git"
 }
 
+# Only the commit ID, without the author, date and message. gitleaks loses the
+# commit when a line of the message is over 64 KB or it cannot parse the date,
+# and nobody could repair such a commit on main. %x20 is a space: gitleaks
+# splits its --log-opts at spaces.
+header="--format=commit%x20%H"
+
 # scan_commits NAME LOG_ARGS: scan the commits that `git log LOG_ARGS` lists.
 scan_commits() {
   local name="$1" args="$2" log="$tmp/log" status=0 scanned adds
   rm -f "$tmp/log-ended"
-  PATH="$tmp/bin:$PATH" gitleaks git "${common[@]}" --log-opts="$args" . 2>&1 | tee "$log" || status=$?
+  PATH="$tmp/bin:$PATH" gitleaks git "${common[@]}" --log-opts="$header $args" . 2>&1 | tee "$log" || status=$?
   check_status "$status"
   # gitleaks stops reading at the first error line from git, and still exits 0.
   if [ ! -e "$tmp/log-ended" ] || grep -qE ' ERR .*(\[git\]|stderr is not empty)' "$log"; then
