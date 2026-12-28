@@ -304,6 +304,58 @@ fi
 echo "config.ini:aws-access-token:1" >.gitleaksignore
 expect pass "gitleaks: .gitleaksignore fingerprint passes" "" -- env EVENT=schedule bash "$gl"
 
+rm .gitleaksignore
+
+# What a caller's runner has when the checkout is shallow: the tip and nothing
+# before it. gitleaks itself passes there, having read no commit, which is how
+# every PR and push went unscanned for two months.
+git config uploadpack.allowAnySHA1InWant true # as GitHub serves any commit
+shallow() { git clone -q --depth 1 "file://$repo" "$work/$1" && cd "$work/$1" || return 1; }
+shallow s1 || exit 1
+expect pass "gitleaks: the tool still passes a range it cannot read" "Invalid revision range" -- \
+  gitleaks git --no-banner --exit-code 99 --log-opts="$base..$head" .
+expect fail "gitleaks: a shallow checkout is completed, and the key found" "found a secret" -- \
+  env EVENT=pull_request BASE="$base" HEAD="$head" bash "$gl"
+shallow s2 || exit 1
+expect pass "gitleaks: a shallow checkout, clean range" "scanned 1 of the 1 commit" -- \
+  env EVENT=push BEFORE="$head" AFTER="$clean" bash "$gl"
+shallow s3 || exit 1
+git remote set-url origin "file://$work/no-such-repo"
+expect fail "gitleaks: a shallow checkout that cannot be completed fails" "did not scan::The checkout is shallow" -- \
+  env EVENT=pull_request BASE="$base" HEAD="$head" bash "$gl"
+
+# A force push: BEFORE is on no branch, so a full clone lacks it.
+cd "$repo" || exit 1
+git checkout -q -b dropped "$clean" && git commit -q --allow-empty -m dropped
+dropped="$(git rev-parse HEAD)"
+git checkout -q - && git branch -q -D dropped
+git clone -q "file://$repo" "$work/full" && cd "$work/full" || exit 1
+expect pass "gitleaks: a commit a force push dropped is fetched" "fetching commit $dropped" -- \
+  env EVENT=push BEFORE="$dropped" AFTER="$clean" bash "$gl"
+expect fail "gitleaks: a commit that exists nowhere fails" "did not scan::Commit 1{40} is not in the clone" -- \
+  env EVENT=push BEFORE="$(printf '1%.0s' {1..40})" AFTER="$clean" bash "$gl"
+expect fail "gitleaks: a PR event with no base fails" "names no base or head" -- \
+  env EVENT=pull_request BASE= HEAD="$clean" bash "$gl"
+
+# Ranges with no text to scan are not a failure.
+cd "$repo" || exit 1
+git mv README README.md && git commit -qm rename
+printf '\0\1\2' >blob.bin && git add blob.bin && git commit -qm binary
+expect pass "gitleaks: a range that adds no text passes" "scanned 0 of the 0 commit" -- \
+  env EVENT=pull_request BASE="$clean" HEAD="$(git rev-parse HEAD)" bash "$gl"
+
+# A gitleaks that reads nothing, or is cut off by a git error, and exits 0:
+# neither can be produced on demand with the real one, so it is faked.
+mkdir -p "$work/fake"
+fake() { printf '#!/bin/sh\ncat <<"EOF"\n%s\nEOF\n' "$1" >"$work/fake/gitleaks" && chmod +x "$work/fake/gitleaks"; }
+fake "4:24AM INF 0 commits scanned."
+expect fail "gitleaks: no commit scanned of a range that adds text fails" "2 commit\(s\) that add text, and gitleaks scanned none" -- \
+  env PATH="$work/fake:$PATH" EVENT=pull_request BASE="$base" HEAD="$clean" bash "$gl"
+fake "4:24AM ERR [git] error: unable to read a tree
+4:24AM INF 1 commits scanned."
+expect fail "gitleaks: a scan cut off by a git error fails" "git reported an error during the scan" -- \
+  env PATH="$work/fake:$PATH" EVENT=pull_request BASE="$base" HEAD="$clean" bash "$gl"
+
 echo
 if [ "$fails" -ne 0 ]; then
   echo "$fails case(s) failed"
