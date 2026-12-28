@@ -402,7 +402,7 @@ echo own >>sa.json && git commit -qa --amend --no-edit
 expect pass "gitleaks: a clean merge of odd files passes" "scanned 1 commit\(s\) of the merges" -- \
   env EVENT=pull_request BASE=odd-main HEAD=odd-side bash "$gl"
 # A new private key in a merge, while another file there has the same BEGIN line.
-pem() { echo "-----BEGIN RSA PRIVATE KEY-----"; openssl rand -base64 600; echo "-----END RSA PRIVATE KEY-----"; }
+pem() { echo "KEY='-----BEGIN RSA PRIVATE KEY-----"; openssl rand -base64 600; echo "-----END RSA PRIVATE KEY-----"; }
 git checkout -q -b pem "$tip" && pem >fixture.txt && git add . && git commit -qm pem
 git checkout -q -b pem-main && echo main >>fixture.txt && git commit -qam pem-main
 git checkout -q -b pem-side pem && sed -i '1i side' fixture.txt && git commit -qam pem-side
@@ -452,9 +452,19 @@ fake "4:24AM ERR [git] error: unable to read a tree
 4:24AM INF 1 commits scanned."
 expect fail "gitleaks: a scan cut off by a git error fails" "git failed during the scan" -- \
   env PATH="$work/fake:$PATH" EVENT=pull_request BASE="$base" HEAD="$clean" bash "$gl"
+expect fail "gitleaks: a locale that is not installed does not stop the scan" "found a secret" -- \
+  env LC_ALL=xx_YY.UTF-8 EVENT=pull_request BASE="$base" HEAD="$clean" bash "$gl"
+cat >"$work/fake/git" <<EOF
+#!/bin/sh
+[ "\$1" = version ] && echo "git version 2.34.1" && exit
+exec "$(command -v git)" "\$@"
+EOF
+chmod +x "$work/fake/git"
+rm "$work/fake/gitleaks"
+expect fail "gitleaks: a git that ignores GIT_ATTR_SOURCE fails" "git 2.34 is too old" -- \
+  env PATH="$work/fake:$PATH" EVENT=pull_request BASE="$base" HEAD="$clean" bash "$gl"
 # A git that dies partway through its log, as one out of memory does. gitleaks
 # logs that at debug level only, and the commit it was reading counts as read.
-rm "$work/fake/gitleaks"
 cat >"$work/fake/git" <<EOF
 #!/bin/bash
 case " \$* " in *" log -p "*) "$(command -v git)" "\$@" | head -8; kill -9 \$\$ ;; esac

@@ -23,8 +23,8 @@ import re
 import subprocess
 import sys
 
-# The first or last line of a private key, with nothing of the key on it.
-ARMOUR = re.compile(rb"\W*(BEGIN|END)[ A-Z0-9_-]*PRIVATE KEY( BLOCK)?\W*")
+ARMOUR = re.compile(rb"-----(BEGIN|END)[ A-Z0-9_-]*PRIVATE KEY( BLOCK)?-----")
+KEY_BODY = re.compile(rb"[A-Za-z0-9+/=]{40}")
 
 
 def git(*args, stdin=b""):
@@ -56,6 +56,11 @@ def blobs(ids):
         pos = end + 1 + size + 1
 
 
+def is_bare_armour(line):
+    """Whether a line starts or ends a private key and holds nothing of it."""
+    return ARMOUR.search(line) and not KEY_BODY.search(ARMOUR.sub(b"\n", line))
+
+
 def is_file(mode):
     # 000000 is a file that is not there, 160000 a submodule.
     return mode not in (b"000000", b"160000")
@@ -76,7 +81,7 @@ def old_lines(sha, parents):
         lines.update(data.split(b"\n"))
     # The first and last line of a private key are the same in every key, and
     # gitleaks needs them to see a new one.
-    return {line for line in lines if not ARMOUR.fullmatch(line)}
+    return {line for line in lines if not is_bare_armour(line)}
 
 
 def make(sha, parents, index):

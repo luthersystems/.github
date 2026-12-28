@@ -62,6 +62,9 @@ common=(--no-banner --no-color --redact -v --ignore-gitleaks-allow --exit-code "
 # git's empty tree. Attributes are read from it, not from the checkout, so git
 # decides by content alone what is binary. gitleaks' own git log inherits it.
 export GIT_ATTR_SOURCE=4b825dc642cb6eb9a060e54bf8d69288fbee4904
+# gitleaks takes any warning on git's stderr for an error, and bash, which runs
+# the git of wrap_git, warns about a locale that the runner does not have.
+export LC_ALL=C
 
 not_scanned() {
   echo "::error title=gitleaks did not scan::$1"
@@ -193,6 +196,11 @@ if [ -z "$from" ]; then
   exit 0
 fi
 
+# An older git ignores GIT_ATTR_SOURCE without a word.
+version="$(git version | sed -E 's/^git version ([0-9]+\.[0-9]+).*/\1/')"
+if ! printf '2.41\n%s\n' "$version" | sort -VC; then
+  not_scanned "git $version is too old: a .gitattributes line could hide a file from the scan. Install git 2.41 or later."
+fi
 need_range "$from" "$to"
 range="$from..$to"
 tmp="$(mktemp -d)"
