@@ -19,11 +19,20 @@
 # leaks found" when git cannot read the range or stops partway. With a
 # checkout of depth 1, every PR and push scan in every repo read no commit
 # and passed, from 2026-10-22 until this check was added. So a range that is
-# not in the clone, an error from git, and a scan of no commits when the range
-# adds text each fail here.
+# not in the clone, an error from git, and a scan of fewer commits than the
+# range has to scan each fail here.
+#
+# What the author of a change cannot hide from it:
+#   a merge commit      git log shows no diff for one unless asked, so what
+#                       was typed while resolving a merge went unread.
+#   .gitattributes      a path marked -diff or binary reads as "Binary files
+#                       differ", which gitleaks skips.
+#   gitleaks:allow      a comment on the line, which the log would not mention.
 #
 # A false positive goes in .gitleaksignore (its fingerprint, from the log) or
-# the repo's .gitleaks.toml allowlist; gitleaks reads both from the repo root.
+# the repo's .gitleaks.toml allowlist, where a reviewer sees it; gitleaks reads
+# both from the repo root. A file that conflicted in a merge is reported as
+# b/<path>, which a path allowlist does not match: use its fingerprint.
 # Secrets are redacted in the log.
 #
 # Env: EVENT, BASE, HEAD, BEFORE, AFTER (from the workflow), FETCH_TOKEN
@@ -35,7 +44,13 @@ zero=0000000000000000000000000000000000000000
 # gets its own code. Otherwise a scan that never ran would read as "found a
 # secret" and send someone to rotate a key that never leaked.
 leak=99
-common=(--no-banner --no-color --redact -v --exit-code "$leak")
+common=(--no-banner --no-color --redact -v --ignore-gitleaks-allow --exit-code "$leak")
+# git's empty tree. Attributes are read from it, not from the checkout, so git
+# decides by content alone what is binary. gitleaks' own git log inherits it.
+export GIT_ATTR_SOURCE=4b825dc642cb6eb9a060e54bf8d69288fbee4904
+# What a merge commit changed beyond merging its parents. The whole diff to a
+# parent would scan the merged branch again, under another commit ID.
+merges=--remerge-diff
 
 not_scanned() {
   echo "::error title=gitleaks did not scan::$1"
@@ -101,7 +116,7 @@ if [ -n "$from" ]; then
   need_range "$from" "$to"
   range="$from..$to"
   echo "gitleaks: scanning commits $range"
-  gitleaks git "${common[@]}" --log-opts="$range" . 2>&1 | tee "$log" || status=$?
+  gitleaks git "${common[@]}" --log-opts="$merges $range" . 2>&1 | tee "$log" || status=$?
 else
   echo "gitleaks: scanning the files at HEAD"
   gitleaks dir "${common[@]}" . 2>&1 | tee "$log" || status=$?
@@ -120,15 +135,16 @@ esac
 if grep -qE ' ERR .*(\[git\]|stderr is not empty)' "$log"; then
   not_scanned "git reported an error during the scan of $range (see the log), so some commits were not read."
 fi
-# gitleaks counts the commits that add text, so 0 is right for a range that
-# only deletes, renames, merges or adds binary files. Compare with git's own
-# count of such commits: only "some to scan, none scanned" is a failure.
+# Compare with git's own count of the commits that add text. gitleaks counts
+# those and a few more (a commit that only removes lines), so fewer means that
+# it stopped early: git was killed, or its output could not be parsed. 0 is
+# right for a range that only renames, deletes files or adds binary ones.
 scanned="$(sed -nE 's/.* ([0-9]+) commits scanned\..*/\1/p' "$log" | tail -1)"
-adds="$(git log --format=tformat:commit --numstat "$range" |
+adds="$(git log --format=tformat:commit --numstat "$merges" "$range" |
   awk '/^commit$/ { seen = 0 } $1 ~ /^[1-9][0-9]*$/ && !seen { seen = 1; n++ } END { print n + 0 }')" ||
   not_scanned "git could not list the commits of $range."
 [ -n "$scanned" ] || not_scanned "gitleaks did not say how many commits it scanned."
-if [ "$adds" -gt 0 ] && [ "$scanned" -eq 0 ]; then
-  not_scanned "$range has $adds commit(s) that add text, and gitleaks scanned none."
+if [ "$scanned" -lt "$adds" ]; then
+  not_scanned "$range has $adds commit(s) that add text, and gitleaks scanned only $scanned."
 fi
-echo "gitleaks: scanned $scanned of the $adds commit(s) in $range that add text"
+echo "gitleaks: scanned $scanned commit(s) of $range, $adds of which add text"

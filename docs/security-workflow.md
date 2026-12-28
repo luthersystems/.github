@@ -432,13 +432,16 @@ finding with no expiry.
 
 gitleaks: rotate the secret first. A false positive goes in `.gitleaksignore`
 as the fingerprint the log prints (`commit:file:rule:line` for a commit,
-`file:rule:line` for a scheduled scan).
+`file:rule:line` for a scheduled scan). An inline `gitleaks:allow` comment is
+ignored, because nothing in the log or the review would show that it hid a
+finding. So are `.gitattributes` rules that mark a file as binary.
 
 The `secrets` job fails with "gitleaks did not scan" when it could not read
 the commits it was asked to. That is not a finding, and an ignore row does not
 help: the message says what is missing. It exists because gitleaks passes when
 git cannot read the range. From 2026-10-22 the job checked out one commit, so
-gitleaks scanned no commit of any PR or push, and passed. A shallow checkout
+gitleaks scanned no commit of any PR or push, and passed. No later run looks
+back at those commits, so they were scanned once by hand in December 2026. A shallow checkout
 is now completed by the action, so a caller that pins an older `security.yml`
 is scanned too.
 

@@ -317,7 +317,7 @@ expect pass "gitleaks: the tool still passes a range it cannot read" "Invalid re
 expect fail "gitleaks: a shallow checkout is completed, and the key found" "found a secret" -- \
   env EVENT=pull_request BASE="$base" HEAD="$head" bash "$gl"
 shallow s2 || exit 1
-expect pass "gitleaks: a shallow checkout, clean range" "scanned 1 of the 1 commit" -- \
+expect pass "gitleaks: a shallow checkout, clean range" "scanned 1 commit.*, 1 of which add" -- \
   env EVENT=push BEFORE="$head" AFTER="$clean" bash "$gl"
 shallow s3 || exit 1
 git remote set-url origin "file://$work/no-such-repo"
@@ -341,15 +341,41 @@ expect fail "gitleaks: a PR event with no base fails" "names no base or head" --
 cd "$repo" || exit 1
 git mv README README.md && git commit -qm rename
 printf '\0\1\2' >blob.bin && git add blob.bin && git commit -qm binary
-expect pass "gitleaks: a range that adds no text passes" "scanned 0 of the 0 commit" -- \
+expect pass "gitleaks: a range that adds no text passes" "scanned 0 commit.*, 0 of which add" -- \
   env EVENT=pull_request BASE="$clean" HEAD="$(git rev-parse HEAD)" bash "$gl"
+
+# Ways to keep a key out of what gitleaks reads. Each starts from $tip.
+tip="$(git rev-parse HEAD)"
+git checkout -q -b attr "$tip"
+echo '*.ini -diff' >.gitattributes && printf 'aws_access_key_id = %s\n' "$key" >attr.ini
+git add . && git commit -qm attr
+expect fail "gitleaks: .gitattributes cannot hide a key" "found a secret" -- \
+  env EVENT=pull_request BASE="$tip" HEAD=attr bash "$gl"
+git checkout -q -b allow "$tip"
+printf 'aws_access_key_id = %s # gitleaks:allow\n' "$key" >allow.ini
+git add . && git commit -qm allow
+expect fail "gitleaks: an inline allow comment cannot hide a key" "found a secret" -- \
+  env EVENT=pull_request BASE="$tip" HEAD=allow bash "$gl"
+# main and the branch change one line, and the key is typed into the conflict.
+git checkout -q -b side-main "$tip" && echo main >README.md && git commit -qam side-main
+git checkout -q -b side "$tip" && echo side >README.md && git commit -qam side
+git merge -q side-main >/dev/null 2>&1
+echo resolved >README.md && git add . && git commit -qm merge-clean
+expect pass "gitleaks: a merge with a clean resolution passes" "scanned 2 commit.*, 2 of which add" -- \
+  env EVENT=pull_request BASE=side-main HEAD=side bash "$gl"
+printf 'aws_access_key_id = %s\n' "$key" >README.md && git commit -qa --amend --no-edit
+expect fail "gitleaks: a key typed into a merge is found" "found a secret" -- \
+  env EVENT=pull_request BASE=side-main HEAD=side bash "$gl"
 
 # A gitleaks that reads nothing, or is cut off by a git error, and exits 0:
 # neither can be produced on demand with the real one, so it is faked.
 mkdir -p "$work/fake"
 fake() { printf '#!/bin/sh\ncat <<"EOF"\n%s\nEOF\n' "$1" >"$work/fake/gitleaks" && chmod +x "$work/fake/gitleaks"; }
 fake "4:24AM INF 0 commits scanned."
-expect fail "gitleaks: no commit scanned of a range that adds text fails" "2 commit\(s\) that add text, and gitleaks scanned none" -- \
+expect fail "gitleaks: no commit scanned of a range that adds text fails" "2 commit\(s\) that add text, and gitleaks scanned only 0" -- \
+  env PATH="$work/fake:$PATH" EVENT=pull_request BASE="$base" HEAD="$clean" bash "$gl"
+fake "4:24AM INF 1 commits scanned."
+expect fail "gitleaks: a scan that stopped partway fails" "2 commit\(s\) that add text, and gitleaks scanned only 1" -- \
   env PATH="$work/fake:$PATH" EVENT=pull_request BASE="$base" HEAD="$clean" bash "$gl"
 fake "4:24AM ERR [git] error: unable to read a tree
 4:24AM INF 1 commits scanned."
