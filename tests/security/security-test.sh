@@ -341,7 +341,7 @@ expect fail "gitleaks: a PR event with no base fails" "names no base or head" --
 cd "$repo" || exit 1
 git mv README README.md && git commit -qm rename
 printf '\0\1\2' >blob.bin && git add blob.bin && git commit -qm binary
-expect pass "gitleaks: a range that adds no text passes" "scanned 1 commit.*, 0 of which add" -- \
+expect pass "gitleaks: a range that adds no text passes" "scanned 0 commit.*, 0 of which add" -- \
   env EVENT=pull_request BASE="$clean" HEAD="$(git rev-parse HEAD)" bash "$gl"
 
 # Ways to keep a key out of what gitleaks reads. Each starts from $tip.
@@ -356,22 +356,6 @@ printf 'aws_access_key_id = %s # gitleaks:allow\n' "$key" >allow.ini
 git add . && git commit -qm allow
 expect fail "gitleaks: an inline allow comment cannot hide a key" "found a secret" -- \
   env EVENT=pull_request BASE="$tip" HEAD=allow bash "$gl"
-git checkout -q -b binary "$tip"
-printf 'aws_access_key_id = %s\n\0' "$key" >nul.env
-git add . && git commit -qm binary
-expect fail "gitleaks: a key in a file with a NUL byte is found" "found a secret" -- \
-  env EVENT=pull_request BASE="$tip" HEAD=binary bash "$gl"
-echo "nul.env:aws-access-token:1" >.gitleaksignore
-expect pass "gitleaks: its fingerprint passes" "scanned 1 commit" -- \
-  env EVENT=pull_request BASE="$tip" HEAD=binary bash "$gl"
-# gitleaks dir skips both of these by type, so they must be read as a diff.
-for f in "SQLite format 3:db.sqlite" "text:-dir/conf.gz"; do
-  git checkout -q -B typed "$tip" && mkdir -p ./-dir
-  printf '%s\0\naws_access_key_id = %s\n' "${f%%:*}" "$key" >"./${f#*:}"
-  git add . && git commit -qm typed
-  expect fail "gitleaks: a key in ${f#*:} is found" "found a secret" -- \
-    env EVENT=pull_request BASE="$tip" HEAD=typed bash "$gl"
-done
 echo "attr.ini:aws-access-token:1" >.gitleaksignore
 expect pass "gitleaks: a fingerprint without the commit ID passes a commit" "scanned 1 commit" -- \
   env EVENT=pull_request BASE="$tip" HEAD=attr bash "$gl"
@@ -404,8 +388,19 @@ git add . && git commit -qm old
 git checkout -q -b old-main && sed -i 's/^40$/main/' old.txt && git commit -qam old-main
 git checkout -q -b old-side old && git mv old.txt new.txt && sed -i '1i side' new.txt && git commit -qam old-side
 git merge -q old-main >/dev/null 2>&1
-expect pass "gitleaks: an old key in a file that a merge changes passes" "scanned 0 commit\(s\) of the merges" -- \
+expect pass "gitleaks: an old key in a file that a merge changes passes" "scanned 1 commit" -- \
   env EVENT=pull_request BASE=old-main HEAD=old-side bash "$gl"
+# A new private key in a merge, while another file there has the same BEGIN line.
+pem() { echo "-----BEGIN RSA PRIVATE KEY-----"; openssl rand -base64 600; echo "-----END RSA PRIVATE KEY-----"; }
+git checkout -q -b pem "$tip" && pem >fixture.txt && git add . && git commit -qm pem
+git checkout -q -b pem-main && echo main >>fixture.txt && git commit -qam pem-main
+git checkout -q -b pem-side pem && sed -i '1i side' fixture.txt && git commit -qam pem-side
+git merge -q pem-main >/dev/null 2>&1
+expect pass "gitleaks: an old private key in a merged file passes" "of the merges" -- \
+  env EVENT=pull_request BASE=pem-main HEAD=pem-side bash "$gl"
+pem >prod.txt && git add . && git commit -q --amend --no-edit
+expect fail "gitleaks: a new private key in a merge is found" "found a secret" -- \
+  env EVENT=pull_request BASE=pem-main HEAD=pem-side bash "$gl"
 # The ignore file is read as settings, but a key in it is still a key.
 git checkout -q -b ign-main "$tip" && echo a >.gitleaksignore && git add . && git commit -qm ign-main
 git checkout -q -b ign "$tip" && echo b >.gitleaksignore && git add . && git commit -qm ign

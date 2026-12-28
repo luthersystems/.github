@@ -430,12 +430,19 @@ checks fail otherwise. The Trivy check ignores `.trivyignore`,
 `.semgrepignore`. Each warns when such a file exists: it could drop a
 finding with no expiry.
 
-gitleaks: rotate the secret first. A false positive goes in `.gitleaksignore`
-as `file:rule:line`. For a commit, the log prints the fingerprint with the
-commit ID in front. Leave the ID out: a squash merge gives the line a new
-commit, and the push to main would fail on it again. An inline `gitleaks:allow` comment is
-ignored, because nothing in the log or the review would show that it hid a
-finding. So are `.gitattributes` rules that mark a file as binary.
+gitleaks: rotate the secret first. A false positive goes in one of two places:
+
+- an allowlist in the repo's `.gitleaks.toml` that matches its value. Prefer
+  this one, because it cannot hide another key.
+- `.gitleaksignore`, as `file:rule:line`. It also hides a real key that later
+  lands on that line. For a commit, the log prints the fingerprint with the
+  commit ID in front. Leave the ID out: a squash merge gives the line a new
+  commit, and the push to main would fail on it again.
+
+An inline `gitleaks:allow` comment is ignored, because nothing in the log or
+the review would show that it hid a finding. So are `.gitattributes` rules that
+mark a file as binary. The header of `actions/gitleaks/gitleaks.sh` lists what
+the scan of a PR does not cover.
 
 The `secrets` job fails with "gitleaks did not scan" when it could not read
 the commits it was asked to. That is not a finding, and an ignore row does not
