@@ -22,17 +22,22 @@
 # not in the clone, an error from git, and a scan of fewer commits than the
 # range has to scan each fail here.
 #
-# What the author of a change cannot hide from it:
-#   a merge commit      git log shows no diff for one unless asked, so what
-#                       was typed while resolving a merge went unread.
-#   .gitattributes      a path marked -diff or binary reads as "Binary files
-#                       differ", which gitleaks skips.
-#   gitleaks:allow      a comment on the line, which the log would not mention.
+# How it reads what gitleaks skips in a commit range. gitleaks reads `git log
+# -p`, which shows no diff for a merge commit and "Binary files differ" for a
+# file with a NUL byte, so a key typed while resolving a merge, or saved in
+# such a file, went unread. Those files are written out whole and scanned as
+# files, the way a scheduled run scans HEAD. Why not a merge diff in the log
+# (--remerge-diff): gitleaks loses the commit when a conflict note in it holds
+# the word "commit", and git has none for a merge of three branches.
 #
-# A false positive goes in .gitleaksignore (its fingerprint, from the log) or
-# the repo's .gitleaks.toml allowlist, where a reviewer sees it; gitleaks reads
-# both from the repo root. A file that conflicted in a merge is reported as
-# b/<path>, which a path allowlist does not match: use its fingerprint.
+# A line in .gitattributes cannot mark a file binary here, and an inline
+# gitleaks:allow comment is ignored: either would hide a secret with no trace
+# in the log. A file that is UTF-16 is not read: gitleaks cannot decode it.
+#
+# A false positive goes in .gitleaksignore as file:rule:line, or in the repo's
+# .gitleaks.toml allowlist; both are read from the repo root. The fingerprint
+# in the log starts with the commit ID. Leave that out: a squash merge gives the
+# line a new commit, and the push to main would fail on it again.
 # Secrets are redacted in the log.
 #
 # Env: EVENT, BASE, HEAD, BEFORE, AFTER (from the workflow), FETCH_TOKEN
@@ -48,9 +53,6 @@ common=(--no-banner --no-color --redact -v --ignore-gitleaks-allow --exit-code "
 # git's empty tree. Attributes are read from it, not from the checkout, so git
 # decides by content alone what is binary. gitleaks' own git log inherits it.
 export GIT_ATTR_SOURCE=4b825dc642cb6eb9a060e54bf8d69288fbee4904
-# What a merge commit changed beyond merging its parents. The whole diff to a
-# parent would scan the merged branch again, under another commit ID.
-merges=--remerge-diff
 
 not_scanned() {
   echo "::error title=gitleaks did not scan::$1"
@@ -97,6 +99,72 @@ need_range() {
   done
 }
 
+leaked() {
+  echo "::error title=gitleaks found a secret::Rotate it first, then remove it. A false positive goes in .gitleaksignore: the fingerprint in the log, without the commit ID in front (file:rule:line)."
+  exit 1
+}
+
+# check_status STATUS: stop on a finding or on a gitleaks error.
+check_status() {
+  case "$1" in
+    0) ;;
+    "$leak") leaked ;;
+    *) echo "::error title=gitleaks failed::gitleaks exited $1, so nothing was scanned"
+       exit 1 ;;
+  esac
+}
+
+# The files of commit $1 that `git log -p` does not show, NUL separated: for a
+# merge, each file that differs from every parent (a file taken from one
+# parent was read in that parent's own commit); otherwise, each binary file.
+unread_files() {
+  local sha="$1"
+  if git rev-parse -q --verify "$sha^2" >/dev/null; then
+    git diff-tree -r -c --no-commit-id --name-only -z "$sha"
+  else
+    # numstat prints "-<tab>-<tab>path" for a binary file.
+    git diff-tree -r --root --no-commit-id --no-renames --numstat -z "$sha" |
+      sed -zn 's/^-\t-\t//p'
+  fi
+}
+
+# Scans the files of unread_files for each commit of range $1.
+scan_unread() {
+  local range="$1" sha path entry config n=0 status
+  local repo="$PWD"
+  # The files are scanned from a directory outside the repo, so name the
+  # repo's settings. With none, name the defaults: otherwise gitleaks would
+  # read a .gitleaks.toml among the files it is to scan.
+  config="$repo/.gitleaks.toml"
+  if [ ! -f "$config" ]; then
+    config="$tmp/default.toml"
+    printf '[extend]\nuseDefault = true\n' >"$config"
+  fi
+  git rev-list "$range" >"$tmp/commits" || not_scanned "git could not list the commits of $range."
+  while read -r sha; do
+    unread_files "$sha" >"$tmp/paths" || not_scanned "git could not list the files of commit $sha."
+    [ -s "$tmp/paths" ] || continue
+    mkdir -p "$tmp/$sha"
+    while IFS= read -r -d '' path; do
+      # The type tells a file from a submodule, and a deleted file has none.
+      entry="$(git --literal-pathspecs ls-tree "$sha" -- "$path")" || not_scanned "git could not read commit $sha."
+      case "$entry" in *" blob "*) ;; *) continue ;; esac
+      # gitleaks would obey this one instead of scanning it.
+      [ "$path" != .gitleaksignore ] || continue
+      if ! mkdir -p "$tmp/$sha/$(dirname "$path")" || ! git cat-file blob "$sha:$path" >"$tmp/$sha/$path"; then
+        not_scanned "$path of commit $sha could not be read."
+      fi
+      n=$((n + 1))
+    done <"$tmp/paths"
+    echo "gitleaks: scanning the merged or binary files of commit $sha"
+    status=0
+    (cd "$tmp/$sha" && gitleaks dir "${common[@]}" --config "$config" --gitleaks-ignore-path "$repo" . 2>&1) || status=$?
+    check_status "$status"
+    rm -rf "${tmp:?}/$sha"
+  done <"$tmp/commits"
+  echo "gitleaks: scanned $n merged or binary file(s) of $range"
+}
+
 from="" to=""
 case "${EVENT:-}" in
   pull_request | pull_request_target)
@@ -105,31 +173,28 @@ case "${EVENT:-}" in
     # HEAD would miss a secret the PR adds and then deletes.
     if [ -z "$from" ] || [ -z "$to" ]; then not_scanned "The pull request event names no base or head commit."; fi ;;
   push)
-    # A new branch has no BEFORE, so its files are scanned instead.
+    # The first push of a branch has no BEFORE, so its files are scanned
+    # instead. Callers run on pushes to main only, so that is a new repo;
+    # every other branch is scanned commit by commit in its PR.
     if [ -n "${BEFORE:-}" ] && [ "$BEFORE" != "$zero" ]; then from="$BEFORE" to="${AFTER:-}"; fi ;;
 esac
 
-log="$(mktemp)"
-trap 'rm -f "$log"' EXIT
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+log="$tmp/log"
 status=0
-if [ -n "$from" ]; then
-  need_range "$from" "$to"
-  range="$from..$to"
-  echo "gitleaks: scanning commits $range"
-  gitleaks git "${common[@]}" --log-opts="$merges $range" . 2>&1 | tee "$log" || status=$?
-else
+if [ -z "$from" ]; then
   echo "gitleaks: scanning the files at HEAD"
-  gitleaks dir "${common[@]}" . 2>&1 | tee "$log" || status=$?
+  gitleaks dir "${common[@]}" . 2>&1 || status=$?
+  check_status "$status"
+  exit 0
 fi
 
-case "$status" in
-  0) ;;
-  "$leak") echo "::error title=gitleaks found a secret::Rotate it first, then remove it. A false positive goes in .gitleaksignore (the fingerprint is in the log)."
-     exit 1 ;;
-  *) echo "::error title=gitleaks failed::gitleaks exited $status, so nothing was scanned"
-     exit 1 ;;
-esac
-[ -n "$from" ] || exit 0
+need_range "$from" "$to"
+range="$from..$to"
+echo "gitleaks: scanning commits $range"
+gitleaks git "${common[@]}" --log-opts="$range" . 2>&1 | tee "$log" || status=$?
+check_status "$status"
 
 # gitleaks stops reading at the first error line from git, and still exits 0.
 if grep -qE ' ERR .*(\[git\]|stderr is not empty)' "$log"; then
@@ -140,7 +205,7 @@ fi
 # it stopped early: git was killed, or its output could not be parsed. 0 is
 # right for a range that only renames, deletes files or adds binary ones.
 scanned="$(sed -nE 's/.* ([0-9]+) commits scanned\..*/\1/p' "$log" | tail -1)"
-adds="$(git log --format=tformat:commit --numstat "$merges" "$range" |
+adds="$(git log --format=tformat:commit --numstat "$range" |
   awk '/^commit$/ { seen = 0 } $1 ~ /^[1-9][0-9]*$/ && !seen { seen = 1; n++ } END { print n + 0 }')" ||
   not_scanned "git could not list the commits of $range."
 [ -n "$scanned" ] || not_scanned "gitleaks did not say how many commits it scanned."
@@ -148,3 +213,4 @@ if [ "$scanned" -lt "$adds" ]; then
   not_scanned "$range has $adds commit(s) that add text, and gitleaks scanned only $scanned."
 fi
 echo "gitleaks: scanned $scanned commit(s) of $range, $adds of which add text"
+scan_unread "$range"

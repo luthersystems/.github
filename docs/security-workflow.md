@@ -431,8 +431,9 @@ checks fail otherwise. The Trivy check ignores `.trivyignore`,
 finding with no expiry.
 
 gitleaks: rotate the secret first. A false positive goes in `.gitleaksignore`
-as the fingerprint the log prints (`commit:file:rule:line` for a commit,
-`file:rule:line` for a scheduled scan). An inline `gitleaks:allow` comment is
+as `file:rule:line`. For a commit, the log prints the fingerprint with the
+commit ID in front. Leave the ID out: a squash merge gives the line a new
+commit, and the push to main would fail on it again. An inline `gitleaks:allow` comment is
 ignored, because nothing in the log or the review would show that it hid a
 finding. So are `.gitattributes` rules that mark a file as binary.
 

@@ -356,16 +356,37 @@ printf 'aws_access_key_id = %s # gitleaks:allow\n' "$key" >allow.ini
 git add . && git commit -qm allow
 expect fail "gitleaks: an inline allow comment cannot hide a key" "found a secret" -- \
   env EVENT=pull_request BASE="$tip" HEAD=allow bash "$gl"
+git checkout -q -b binary "$tip"
+printf 'aws_access_key_id = %s\n\0' "$key" >nul.env
+git add . && git commit -qm binary
+expect fail "gitleaks: a key in a file with a NUL byte is found" "found a secret" -- \
+  env EVENT=pull_request BASE="$tip" HEAD=binary bash "$gl"
+echo "nul.env:aws-access-token:1" >.gitleaksignore
+expect pass "gitleaks: its fingerprint passes" "scanned 1 merged or binary file" -- \
+  env EVENT=pull_request BASE="$tip" HEAD=binary bash "$gl"
+echo "attr.ini:aws-access-token:1" >.gitleaksignore
+expect pass "gitleaks: a fingerprint without the commit ID passes a commit" "scanned 1 commit" -- \
+  env EVENT=pull_request BASE="$tip" HEAD=attr bash "$gl"
+rm .gitleaksignore
+
 # main and the branch change one line, and the key is typed into the conflict.
-git checkout -q -b side-main "$tip" && echo main >README.md && git commit -qam side-main
-git checkout -q -b side "$tip" && echo side >README.md && git commit -qam side
+# "commit" in the file name broke gitleaks' reading of git's own merge diff.
+git checkout -q -b side-main "$tip" && echo main >commit.go && git add . && git commit -qm side-main
+git checkout -q -b side "$tip" && echo side >commit.go && git add . && git commit -qm side
 git merge -q side-main >/dev/null 2>&1
-echo resolved >README.md && git add . && git commit -qm merge-clean
-expect pass "gitleaks: a merge with a clean resolution passes" "scanned 2 commit.*, 2 of which add" -- \
+echo resolved >commit.go && git add . && git commit -qm merge-clean
+expect pass "gitleaks: a merge with a clean resolution passes" "scanned 1 merged or binary file" -- \
   env EVENT=pull_request BASE=side-main HEAD=side bash "$gl"
-printf 'aws_access_key_id = %s\n' "$key" >README.md && git commit -qa --amend --no-edit
+printf 'aws_access_key_id = %s\n' "$key" >commit.go && git commit -qa --amend --no-edit
 expect fail "gitleaks: a key typed into a merge is found" "found a secret" -- \
   env EVENT=pull_request BASE=side-main HEAD=side bash "$gl"
+# The same in a merge of three branches, in a file no parent has.
+for b in o1 o2 o3; do git checkout -q -b "$b" "$tip" && echo "$b" >"$b" && git add . && git commit -qm "$b"; done
+git merge -q --no-commit o1 o2 >/dev/null 2>&1
+mkdir -p "a dir" && printf 'aws_access_key_id = %s\n' "$key" >"a dir/k ü.ini" && git add . && git commit -qm octopus
+expect fail "gitleaks: a key added in a merge of three branches is found" "found a secret" -- \
+  env EVENT=pull_request BASE="$tip" HEAD=o3 bash "$gl"
+git checkout -q "$tip"
 
 # A gitleaks that reads nothing, or is cut off by a git error, and exits 0:
 # neither can be produced on demand with the real one, so it is faked.
