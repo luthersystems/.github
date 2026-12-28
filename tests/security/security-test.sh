@@ -341,7 +341,7 @@ expect fail "gitleaks: a PR event with no base fails" "names no base or head" --
 cd "$repo" || exit 1
 git mv README README.md && git commit -qm rename
 printf '\0\1\2' >blob.bin && git add blob.bin && git commit -qm binary
-expect pass "gitleaks: a range that adds no text passes" "scanned 0 commit.*, 0 of which add" -- \
+expect pass "gitleaks: a range that adds no text passes" "scanned 1 commit.*, 0 of which add" -- \
   env EVENT=pull_request BASE="$clean" HEAD="$(git rev-parse HEAD)" bash "$gl"
 
 # Ways to keep a key out of what gitleaks reads. Each starts from $tip.
@@ -362,8 +362,16 @@ git add . && git commit -qm binary
 expect fail "gitleaks: a key in a file with a NUL byte is found" "found a secret" -- \
   env EVENT=pull_request BASE="$tip" HEAD=binary bash "$gl"
 echo "nul.env:aws-access-token:1" >.gitleaksignore
-expect pass "gitleaks: its fingerprint passes" "scanned 1 merged or binary file" -- \
+expect pass "gitleaks: its fingerprint passes" "scanned 1 commit" -- \
   env EVENT=pull_request BASE="$tip" HEAD=binary bash "$gl"
+# gitleaks dir skips both of these by type, so they must be read as a diff.
+for f in "SQLite format 3:db.sqlite" "text:-dir/conf.gz"; do
+  git checkout -q -B typed "$tip" && mkdir -p ./-dir
+  printf '%s\0\naws_access_key_id = %s\n' "${f%%:*}" "$key" >"./${f#*:}"
+  git add . && git commit -qm typed
+  expect fail "gitleaks: a key in ${f#*:} is found" "found a secret" -- \
+    env EVENT=pull_request BASE="$tip" HEAD=typed bash "$gl"
+done
 echo "attr.ini:aws-access-token:1" >.gitleaksignore
 expect pass "gitleaks: a fingerprint without the commit ID passes a commit" "scanned 1 commit" -- \
   env EVENT=pull_request BASE="$tip" HEAD=attr bash "$gl"
@@ -375,11 +383,34 @@ git checkout -q -b side-main "$tip" && echo main >commit.go && git add . && git 
 git checkout -q -b side "$tip" && echo side >commit.go && git add . && git commit -qm side
 git merge -q side-main >/dev/null 2>&1
 echo resolved >commit.go && git add . && git commit -qm merge-clean
-expect pass "gitleaks: a merge with a clean resolution passes" "scanned 1 merged or binary file" -- \
+expect pass "gitleaks: a merge with a clean resolution passes" "scanned 1 commit\(s\) of the merges" -- \
   env EVENT=pull_request BASE=side-main HEAD=side bash "$gl"
 printf 'aws_access_key_id = %s\n' "$key" >commit.go && git commit -qa --amend --no-edit
 expect fail "gitleaks: a key typed into a merge is found" "found a secret" -- \
   env EVENT=pull_request BASE=side-main HEAD=side bash "$gl"
+echo "commit.go:aws-access-token:1" >.gitleaksignore
+# gitleaks reads a relative path in its config from the directory it runs in.
+printf '[extend]\npath = "base.toml"\n' >.gitleaks.toml
+printf '[extend]\nuseDefault = true\n' >base.toml
+expect pass "gitleaks: the fingerprint of a key in a merge passes" "scanned 1 commit\(s\) of the merges" -- \
+  env EVENT=pull_request BASE=side-main HEAD=side bash "$gl"
+rm .gitleaksignore .gitleaks.toml base.toml
+# A merge without a conflict changes a file that holds an old key.
+git checkout -q -b old "$tip"
+{ seq 1 20; printf 'aws_access_key_id = %s\n' "$key"; seq 21 40; } >old.txt
+git add . && git commit -qm old
+git checkout -q -b old-main && sed -i 's/^40$/main/' old.txt && git commit -qam old-main
+git checkout -q -b old-side old && sed -i '1i side' old.txt && git commit -qam old-side
+git merge -q old-main >/dev/null 2>&1
+expect pass "gitleaks: an old key in a file that a merge changes passes" "scanned 0 commit\(s\) of the merges" -- \
+  env EVENT=pull_request BASE=old-main HEAD=old-side bash "$gl"
+# The ignore file is read as settings, but a key in it is still a key.
+git checkout -q -b ign-main "$tip" && echo a >.gitleaksignore && git add . && git commit -qm ign-main
+git checkout -q -b ign "$tip" && echo b >.gitleaksignore && git add . && git commit -qm ign
+git merge -q ign-main >/dev/null 2>&1
+echo "$key" >.gitleaksignore && git add . && git commit -qm merge-ign
+expect fail "gitleaks: a key typed into .gitleaksignore in a merge is found" "found a secret" -- \
+  env EVENT=pull_request BASE=ign-main HEAD=ign bash "$gl"
 # The same in a merge of three branches, in a file no parent has.
 for b in o1 o2 o3; do git checkout -q -b "$b" "$tip" && echo "$b" >"$b" && git add . && git commit -qm "$b"; done
 git merge -q --no-commit o1 o2 >/dev/null 2>&1
@@ -391,7 +422,7 @@ git checkout -q "$tip"
 # A gitleaks that reads nothing, or is cut off by a git error, and exits 0:
 # neither can be produced on demand with the real one, so it is faked.
 mkdir -p "$work/fake"
-fake() { printf '#!/bin/sh\ncat <<"EOF"\n%s\nEOF\n' "$1" >"$work/fake/gitleaks" && chmod +x "$work/fake/gitleaks"; }
+fake() { printf '#!/bin/sh\ngit log -p >/dev/null\ncat <<"EOF"\n%s\nEOF\n' "$1" >"$work/fake/gitleaks" && chmod +x "$work/fake/gitleaks"; }
 fake "4:24AM INF 0 commits scanned."
 expect fail "gitleaks: no commit scanned of a range that adds text fails" "2 commit\(s\) that add text, and gitleaks scanned only 0" -- \
   env PATH="$work/fake:$PATH" EVENT=pull_request BASE="$base" HEAD="$clean" bash "$gl"
@@ -400,7 +431,18 @@ expect fail "gitleaks: a scan that stopped partway fails" "2 commit\(s\) that ad
   env PATH="$work/fake:$PATH" EVENT=pull_request BASE="$base" HEAD="$clean" bash "$gl"
 fake "4:24AM ERR [git] error: unable to read a tree
 4:24AM INF 1 commits scanned."
-expect fail "gitleaks: a scan cut off by a git error fails" "git reported an error during the scan" -- \
+expect fail "gitleaks: a scan cut off by a git error fails" "git failed during the scan" -- \
+  env PATH="$work/fake:$PATH" EVENT=pull_request BASE="$base" HEAD="$clean" bash "$gl"
+# A git that dies partway through its log, as one out of memory does. gitleaks
+# logs that at debug level only, and the commit it was reading counts as read.
+rm "$work/fake/gitleaks"
+cat >"$work/fake/git" <<EOF
+#!/bin/bash
+case " \$* " in *" log -p "*) "$(command -v git)" "\$@" | head -8; kill -9 \$\$ ;; esac
+exec "$(command -v git)" "\$@"
+EOF
+chmod +x "$work/fake/git"
+expect fail "gitleaks: a git killed partway fails" "git failed during the scan" -- \
   env PATH="$work/fake:$PATH" EVENT=pull_request BASE="$base" HEAD="$clean" bash "$gl"
 
 echo
