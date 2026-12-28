@@ -304,6 +304,191 @@ fi
 echo "config.ini:aws-access-token:1" >.gitleaksignore
 expect pass "gitleaks: .gitleaksignore fingerprint passes" "" -- env EVENT=schedule bash "$gl"
 
+rm .gitleaksignore
+
+# What a caller's runner has when the checkout is shallow: the tip and nothing
+# before it. gitleaks itself passes there, having read no commit, which is how
+# every PR and push went unscanned for two months.
+git config uploadpack.allowAnySHA1InWant true # as GitHub serves any commit
+shallow() { git clone -q --depth 1 "file://$repo" "$work/$1" && cd "$work/$1" || return 1; }
+shallow s1 || exit 1
+expect pass "gitleaks: the tool still passes a range it cannot read" "Invalid revision range" -- \
+  gitleaks git --no-banner --exit-code 99 --log-opts="$base..$head" .
+expect fail "gitleaks: a shallow checkout is completed, and the key found" "found a secret" -- \
+  env EVENT=pull_request BASE="$base" HEAD="$head" bash "$gl"
+shallow s2 || exit 1
+expect pass "gitleaks: a shallow checkout, clean range" "scanned 1 commit.*, 1 of which add" -- \
+  env EVENT=push BEFORE="$head" AFTER="$clean" bash "$gl"
+shallow s3 || exit 1
+git remote set-url origin "file://$work/no-such-repo"
+expect fail "gitleaks: a shallow checkout that cannot be completed fails" "did not scan::The checkout is shallow" -- \
+  env EVENT=pull_request BASE="$base" HEAD="$head" bash "$gl"
+
+# A force push: BEFORE is on no branch, so a full clone lacks it.
+cd "$repo" || exit 1
+git checkout -q -b dropped "$clean" && git commit -q --allow-empty -m dropped
+dropped="$(git rev-parse HEAD)"
+git checkout -q - && git branch -q -D dropped
+git clone -q "file://$repo" "$work/full" && cd "$work/full" || exit 1
+expect pass "gitleaks: a commit a force push dropped is fetched" "fetching commit $dropped" -- \
+  env EVENT=push BEFORE="$dropped" AFTER="$clean" bash "$gl"
+expect fail "gitleaks: a commit that exists nowhere fails" "did not scan::Commit 1{40} is not in the clone" -- \
+  env EVENT=push BEFORE="$(printf '1%.0s' {1..40})" AFTER="$clean" bash "$gl"
+expect fail "gitleaks: a PR event with no base fails" "names no base or head" -- \
+  env EVENT=pull_request BASE= HEAD="$clean" bash "$gl"
+
+# Ranges with no text to scan are not a failure.
+cd "$repo" || exit 1
+git mv README README.md && git commit -qm rename
+printf '\0\1\2' >blob.bin && git add blob.bin && git commit -qm binary
+expect pass "gitleaks: a range that adds no text passes" "scanned 0 commit.*, 0 of which add" -- \
+  env EVENT=pull_request BASE="$clean" HEAD="$(git rev-parse HEAD)" bash "$gl"
+
+# Ways to keep a key out of what gitleaks reads. Each starts from $tip.
+tip="$(git rev-parse HEAD)"
+git checkout -q -b attr "$tip"
+echo '*.ini -diff' >.gitattributes && printf 'aws_access_key_id = %s\n' "$key" >attr.ini
+git add . && git commit -qm attr
+expect fail "gitleaks: .gitattributes cannot hide a key" "found a secret" -- \
+  env EVENT=pull_request BASE="$tip" HEAD=attr bash "$gl"
+git checkout -q -b allow "$tip"
+printf 'aws_access_key_id = %s # gitleaks:allow\n' "$key" >allow.ini
+git add . && git commit -qm allow
+expect fail "gitleaks: an inline allow comment cannot hide a key" "found a secret" -- \
+  env EVENT=pull_request BASE="$tip" HEAD=allow bash "$gl"
+echo "attr.ini:aws-access-token:1" >.gitleaksignore
+expect pass "gitleaks: a fingerprint without the commit ID passes a commit" "scanned 1 commit" -- \
+  env EVENT=pull_request BASE="$tip" HEAD=attr bash "$gl"
+rm .gitleaksignore
+
+# main and the branch change one line, and the key is typed into the conflict.
+# "commit" in the file name broke gitleaks' reading of git's own merge diff.
+git checkout -q -b side-main "$tip" && echo main >commit.go && git add . && git commit -qm side-main
+git checkout -q -b side "$tip" && echo side >commit.go && git add . && git commit -qm side
+git merge -q side-main >/dev/null 2>&1
+echo resolved >commit.go && git add . && git commit -qm merge-clean
+expect pass "gitleaks: a merge with a clean resolution passes" "scanned 1 commit\(s\) of the merges" -- \
+  env EVENT=pull_request BASE=side-main HEAD=side bash "$gl"
+printf 'aws_access_key_id = %s\n' "$key" >commit.go && git commit -qa --amend --no-edit
+expect fail "gitleaks: a key typed into a merge is found" "found a secret" -- \
+  env EVENT=pull_request BASE=side-main HEAD=side bash "$gl"
+echo "commit.go:aws-access-token:1" >.gitleaksignore
+# gitleaks reads a relative path in its config from the directory it runs in.
+printf '[extend]\npath = "base.toml"\n' >.gitleaks.toml
+printf '[extend]\nuseDefault = true\n' >base.toml
+expect pass "gitleaks: the fingerprint of a key in a merge passes" "scanned 1 commit\(s\) of the merges" -- \
+  env EVENT=pull_request BASE=side-main HEAD=side bash "$gl"
+rm .gitleaksignore .gitleaks.toml base.toml
+# A merge without a conflict changes a file that holds an old key.
+git checkout -q -b old "$tip"
+# The key is the last line, with no newline after it, and the branch renames
+# the file: neither may make the line look new.
+{ seq 1 40; printf 'aws_access_key_id = %s' "$key"; } >old.txt
+git add . && git commit -qm old
+git checkout -q -b old-main && sed -i 's/^40$/main/' old.txt && git commit -qam old-main
+git checkout -q -b old-side old && git mv old.txt new.txt && sed -i '1i side' new.txt && git commit -qam old-side
+git merge -q old-main >/dev/null 2>&1
+expect pass "gitleaks: an old key in a file that a merge changes passes" "scanned 1 commit" -- \
+  env EVENT=pull_request BASE=old-main HEAD=old-side bash "$gl"
+# The markers of a private key, split so that this file is no finding itself.
+pem_begin="-----BEGIN RSA PRIVATE"" KEY-----" pem_end="-----END RSA PRIVATE"" KEY-----"
+# An encrypted key has an empty line in it, and a line of a binary file in a
+# parent was never read, so it does not count as old.
+git checkout -q -b enc-main "$tip" && echo main >enc && git add . && git commit -qm enc-main
+git checkout -q -b enc "$tip" && echo side >enc && printf '\0\n%s\n' "aws_access_key_id = $key" >n.bin && git add . && git commit -qm enc
+git merge -q enc-main >/dev/null 2>&1
+{ echo "$pem_begin"; echo "Proc-Type: 4,ENCRYPTED"; echo; openssl rand -base64 600; echo "$pem_end"; } >enc
+git add . && git commit -qm merge-enc
+expect fail "gitleaks: an encrypted private key in a merge is found" "found a secret" -- \
+  env EVENT=pull_request BASE=enc-main HEAD=enc bash "$gl"
+echo "aws_access_key_id = $key" >enc && git rm -qf n.bin && git add . && git commit -q --amend --no-edit
+expect fail "gitleaks: a key that a merge takes from a binary file is found" "found a secret" -- \
+  env EVENT=pull_request BASE=enc-main HEAD=enc bash "$gl"
+# Rare shapes that must not fail a clean merge: a private key on one line, a
+# path that starts with a colon, and a commit message with a huge line.
+git checkout -q -b odd "$tip"
+{ seq 1 9; printf '{"private_key": "%s\\n%s\\n%s"}\n' "$pem_begin" "$(openssl rand -hex 90)" "$pem_end"
+  printf 'pem := "%s\\n%s\\n%s"\n' "$pem_begin" "not a key, only text for a test, long enough to match the rule of gitleaks" "$pem_end"; seq 11 20; } >sa.json
+git add . && git commit -qm odd
+git checkout -q -b odd-main && sed -i 's/^20$/main/' sa.json && echo x >:memory: && git add . && git commit -qm odd-main
+git checkout -q -b odd-side odd && sed -i 's/^1$/side/' sa.json && head -c 70000 /dev/zero | tr '\0' m | git commit -qaF -
+git merge -q odd-main >/dev/null 2>&1
+echo own >>sa.json && git commit -qa --amend --no-edit
+expect pass "gitleaks: a clean merge of odd files passes" "scanned 1 commit\(s\) of the merges" -- \
+  env EVENT=pull_request BASE=odd-main HEAD=odd-side bash "$gl"
+# A new private key in a merge, while another file there has the same BEGIN line.
+pem() { echo "KEY='$pem_begin"; openssl rand -base64 600; echo "$pem_end"; }
+git checkout -q -b pem "$tip" && pem >fixture.txt && git add . && git commit -qm pem
+git checkout -q -b pem-main && echo main >>fixture.txt && git commit -qam pem-main
+git checkout -q -b pem-side pem && sed -i '1i side' fixture.txt && git commit -qam pem-side
+git merge -q pem-main >/dev/null 2>&1
+expect pass "gitleaks: an old private key in a merged file passes" "of the merges" -- \
+  env EVENT=pull_request BASE=pem-main HEAD=pem-side bash "$gl"
+pem >prod.txt && git add . && git commit -q --amend --no-edit
+expect fail "gitleaks: a new private key in a merge is found" "found a secret" -- \
+  env EVENT=pull_request BASE=pem-main HEAD=pem-side bash "$gl"
+# A merge that rewrites half of a file with many empty lines and old keys.
+git checkout -q -b big "$tip"
+awk -v key="$key" 'BEGIN { srand(1); for (i = 1; i <= 1500; i++) print (i % 100 == 0) ? "aws_access_key_id = " key : (rand() < 0.3) ? "" : "line " i }' >big.txt
+git add . && git commit -qm big
+git checkout -q -b big-main && sed -i 's/^line 1$/main/;s/^line 2$/main/;s/^line 3$/main/' big.txt && git commit -qam big-main
+git checkout -q -b big-side big && echo side >>big.txt && git commit -qam big-side
+git merge -q big-main >/dev/null 2>&1
+awk 'BEGIN { srand(2) } /^aws/ || $0 == "" || rand() < 0.5 { print; next } { print "resolved " NR }' big.txt >"$work/big" && mv "$work/big" big.txt
+git commit -qa --amend --no-edit
+expect pass "gitleaks: old keys in a file that a merge rewrites pass" "scanned 1 commit\(s\) of the merges" -- \
+  env EVENT=pull_request BASE=big-main HEAD=big-side bash "$gl"
+# The ignore file is read as settings, but a key in it is still a key.
+git checkout -q -b ign-main "$tip" && echo a >.gitleaksignore && git add . && git commit -qm ign-main
+git checkout -q -b ign "$tip" && echo b >.gitleaksignore && git add . && git commit -qm ign
+git merge -q ign-main >/dev/null 2>&1
+echo "$key" >.gitleaksignore && git add . && git commit -qm merge-ign
+expect fail "gitleaks: a key typed into .gitleaksignore in a merge is found" "found a secret" -- \
+  env EVENT=pull_request BASE=ign-main HEAD=ign bash "$gl"
+# The same in a merge of three branches, in a file no parent has.
+for b in o1 o2 o3; do git checkout -q -b "$b" "$tip" && echo "$b" >"$b" && git add . && git commit -qm "$b"; done
+git merge -q --no-commit o1 o2 >/dev/null 2>&1
+mkdir -p "a dir" && printf 'aws_access_key_id = %s\n' "$key" >"a dir/k ü.ini" && git add . && git commit -qm octopus
+expect fail "gitleaks: a key added in a merge of three branches is found" "found a secret" -- \
+  env EVENT=pull_request BASE="$tip" HEAD=o3 bash "$gl"
+git checkout -q "$tip"
+
+# A gitleaks that reads nothing, or is cut off by a git error, and exits 0:
+# neither can be produced on demand with the real one, so it is faked.
+mkdir -p "$work/fake"
+fake() { printf '#!/bin/sh\ngit log -p >/dev/null\ncat <<"EOF"\n%s\nEOF\n' "$1" >"$work/fake/gitleaks" && chmod +x "$work/fake/gitleaks"; }
+fake "4:24AM INF 0 commits scanned."
+expect fail "gitleaks: no commit scanned of a range that adds text fails" "2 commit\(s\) that add text, and gitleaks scanned only 0" -- \
+  env PATH="$work/fake:$PATH" EVENT=pull_request BASE="$base" HEAD="$clean" bash "$gl"
+fake "4:24AM INF 1 commits scanned."
+expect fail "gitleaks: a scan that stopped partway fails" "2 commit\(s\) that add text, and gitleaks scanned only 1" -- \
+  env PATH="$work/fake:$PATH" EVENT=pull_request BASE="$base" HEAD="$clean" bash "$gl"
+fake "4:24AM ERR [git] error: unable to read a tree
+4:24AM INF 1 commits scanned."
+expect fail "gitleaks: a scan cut off by a git error fails" "git failed during the scan" -- \
+  env PATH="$work/fake:$PATH" EVENT=pull_request BASE="$base" HEAD="$clean" bash "$gl"
+expect fail "gitleaks: a locale that is not installed does not stop the scan" "found a secret" -- \
+  env LC_ALL=xx_YY.UTF-8 EVENT=pull_request BASE="$base" HEAD="$clean" bash "$gl"
+cat >"$work/fake/git" <<EOF
+#!/bin/sh
+[ "\$1" = version ] && echo "git version 2.34.1" && exit
+exec "$(command -v git)" "\$@"
+EOF
+chmod +x "$work/fake/git"
+rm "$work/fake/gitleaks"
+expect fail "gitleaks: a git that ignores GIT_ATTR_SOURCE fails" "git 2.34 is too old" -- \
+  env PATH="$work/fake:$PATH" EVENT=pull_request BASE="$base" HEAD="$clean" bash "$gl"
+# A git that dies partway through its log, as one out of memory does. gitleaks
+# logs that at debug level only, and the commit it was reading counts as read.
+cat >"$work/fake/git" <<EOF
+#!/bin/bash
+case " \$* " in *" log -p "*) "$(command -v git)" "\$@" | head -8; kill -9 \$\$ ;; esac
+exec "$(command -v git)" "\$@"
+EOF
+chmod +x "$work/fake/git"
+expect fail "gitleaks: a git killed partway fails" "git failed during the scan" -- \
+  env PATH="$work/fake:$PATH" EVENT=pull_request BASE="$base" HEAD="$clean" bash "$gl"
+
 echo
 if [ "$fails" -ne 0 ]; then
   echo "$fails case(s) failed"

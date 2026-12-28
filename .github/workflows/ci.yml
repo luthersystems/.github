@@ -75,6 +75,17 @@ jobs:
             echo "::error::the jobs of security.yml and quality.yml use $n different runs-on expressions; keep one"
             exit 1
           fi
+      # `cond && 0 || 1` is always 1, because 0 is false in an expression.
+      # security.yml chose its fetch-depth that way, and the secret scan read
+      # no commit of any PR or push for two months while it passed. actionlint
+      # accepts the form, so it is refused here. '0' in quotes is true.
+      - name: Check no expression picks a value that is false
+        run: |
+          set -euo pipefail
+          if grep -rnE "&& *(0|false|null|'') *\|\|" .github/workflows actions --include='*.yml' | grep -vE '^[^:]+:[0-9]+: *#'; then
+            echo "::error::an expression above never picks the value after &&, because that value is false. Quote it, or swap the branches."
+            exit 1
+          fi
       - name: Run actionlint
         run: |
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7

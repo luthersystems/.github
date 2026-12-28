@@ -1,14 +1,19 @@
 name: gitleaks
 description: Fail when a commit or file holds a secret (API key, private key, token).
 
-# Why: see gitleaks.sh. Needs Go on PATH to install gitleaks, and a checkout
-# with the history of the scanned range (fetch-depth: 0).
+# Why: see gitleaks.sh. Needs Go on PATH to install gitleaks. A checkout with
+# fetch-depth: 0 is best; when it is shallow, gitleaks.sh fetches the history
+# of the scanned range itself.
 
 inputs:
   version:
     description: gitleaks version. Pinned so a release cannot change a result with no change in the repo.
     required: false
     default: v8.30.1
+  token:
+    description: Reads the repository, to fetch history a shallow checkout left out. The default job token needs contents read.
+    required: false
+    default: ${{ github.token }}
 
 runs:
   using: composite
@@ -33,4 +38,7 @@ runs:
         HEAD: ${{ github.event.pull_request.head.sha }}
         BEFORE: ${{ github.event.before }}
         AFTER: ${{ github.event.after }}
+        # Not the checkout's own credentials: callers check out with
+        # persist-credentials: false, so a later git fetch has none.
+        FETCH_TOKEN: ${{ inputs.token }}
       run: bash "$GITHUB_ACTION_PATH/gitleaks.sh"

@@ -283,7 +283,11 @@ jobs:
           # A PR or push scans the commits it adds, so they must be in the
           # clone. A scheduled run scans only the files at HEAD, so a
           # shallow clone is enough and saves minutes on large repos.
-          fetch-depth: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 0 || 1 }}
+          # The quotes on '0' matter: a bare 0 is false in an expression, so
+          # `cond && 0 || 1` is always 1. That left every PR and push with
+          # one commit, and gitleaks passed after scanning none of them, from
+          # 2026-10-22 until this was fixed. ci.yml refuses the bare form.
+          fetch-depth: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && '0' || '1' }}
           persist-credentials: false
       # Go only to build the pinned gitleaks.
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
