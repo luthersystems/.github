@@ -390,6 +390,18 @@ git checkout -q -b old-side old && git mv old.txt new.txt && sed -i '1i side' ne
 git merge -q old-main >/dev/null 2>&1
 expect pass "gitleaks: an old key in a file that a merge changes passes" "scanned 1 commit" -- \
   env EVENT=pull_request BASE=old-main HEAD=old-side bash "$gl"
+# An encrypted key has an empty line in it, and a line of a binary file in a
+# parent was never read, so it does not count as old.
+git checkout -q -b enc-main "$tip" && echo main >enc && git add . && git commit -qm enc-main
+git checkout -q -b enc "$tip" && echo side >enc && printf '\0\n%s\n' "aws_access_key_id = $key" >n.bin && git add . && git commit -qm enc
+git merge -q enc-main >/dev/null 2>&1
+{ echo "-----BEGIN RSA PRIVATE KEY-----"; echo "Proc-Type: 4,ENCRYPTED"; echo; openssl rand -base64 600; echo "-----END RSA PRIVATE KEY-----"; } >enc
+git add . && git commit -qm merge-enc
+expect fail "gitleaks: an encrypted private key in a merge is found" "found a secret" -- \
+  env EVENT=pull_request BASE=enc-main HEAD=enc bash "$gl"
+echo "aws_access_key_id = $key" >enc && git rm -qf n.bin && git add . && git commit -q --amend --no-edit
+expect fail "gitleaks: a key that a merge takes from a binary file is found" "found a secret" -- \
+  env EVENT=pull_request BASE=enc-main HEAD=enc bash "$gl"
 # Rare shapes that must not fail a clean merge: a private key on one line, a
 # path that starts with a colon, and a commit message with a huge line.
 git checkout -q -b odd "$tip"

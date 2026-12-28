@@ -78,10 +78,34 @@ def old_lines(sha, parents):
                 ids.add(shas[0])
     lines = set()
     for data in blobs(sorted(ids)):
-        lines.update(data.split(b"\n"))
+        # git takes a file with a NUL byte near the start for binary, so
+        # gitleaks never read these lines.
+        if b"\0" not in data[:8000]:
+            lines.update(data.split(b"\n"))
     # The first and last line of a private key are the same in every key, and
     # gitleaks needs them to see a new one.
     return {line for line in lines if not is_bare_armour(line)}
+
+
+def without_new_lines(data, old):
+    """The content of a merged file with each line that is not old replaced."""
+    lines = data.split(b"\n")
+    # An empty line is no secret, so it counts as old.
+    new = [bool(line) and line not in old for line in lines]
+    # A private key with a new line in it is new as a whole. gitleaks needs it
+    # in one piece, and the empty line after its headers would split it.
+    begin = None
+    for n, line in enumerate(lines):
+        marker = ARMOUR.search(line)
+        if marker and marker[1] == b"BEGIN":
+            begin = n
+        elif marker and begin is not None:
+            if any(new[begin + 1 : n]):
+                new[begin:n] = [True] * (n - begin)
+            begin = None
+    # Each new line gets its own text. Were they all empty, git could match them
+    # with real empty lines and show old lines as moved, so as new.
+    return b"\n".join(b"new line %d" % n if new[n] else line for n, line in enumerate(lines))
 
 
 def make(sha, parents, index):
@@ -93,10 +117,7 @@ def make(sha, parents, index):
     old = old_lines(sha, parents)
     changed = []
     for (mode, _, path), data in zip(files, blobs([f[1] for f in files])):
-        # Each new line gets its own text. Were they all empty, git could match
-        # them with real empty lines and show old lines as moved, so as new.
-        lines = enumerate(data.split(b"\n"))
-        base = b"\n".join(line if line in old or not line else b"new line %d" % n for n, line in lines)
+        base = without_new_lines(data, old)
         if base != data:
             changed.append((mode, path, base))
     if not changed:

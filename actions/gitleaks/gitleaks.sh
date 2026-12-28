@@ -39,6 +39,8 @@
 #     diff holds only the new lines, and gitleaks knows such a key by its BEGIN
 #     line. The scheduled scan of the whole files finds it.
 #   - .gitleaks.toml, which gitleaks never scans.
+#   - a file whose name ends with a backslash: gitleaks cannot parse the
+#     quotes that git puts around it. The scheduled scan reads it.
 #   - a key that moves out of a path that .gitleaks.toml allows: by a rename,
 #     which has no new lines, or by a merge that repeats a line of such a file.
 #     The scheduled scan finds it.
