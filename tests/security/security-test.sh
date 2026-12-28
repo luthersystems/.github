@@ -390,12 +390,14 @@ git checkout -q -b old-side old && git mv old.txt new.txt && sed -i '1i side' ne
 git merge -q old-main >/dev/null 2>&1
 expect pass "gitleaks: an old key in a file that a merge changes passes" "scanned 1 commit" -- \
   env EVENT=pull_request BASE=old-main HEAD=old-side bash "$gl"
+# The markers of a private key, split so that this file is no finding itself.
+pem_begin="-----BEGIN RSA PRIVATE"" KEY-----" pem_end="-----END RSA PRIVATE"" KEY-----"
 # An encrypted key has an empty line in it, and a line of a binary file in a
 # parent was never read, so it does not count as old.
 git checkout -q -b enc-main "$tip" && echo main >enc && git add . && git commit -qm enc-main
 git checkout -q -b enc "$tip" && echo side >enc && printf '\0\n%s\n' "aws_access_key_id = $key" >n.bin && git add . && git commit -qm enc
 git merge -q enc-main >/dev/null 2>&1
-{ echo "-----BEGIN RSA PRIVATE KEY-----"; echo "Proc-Type: 4,ENCRYPTED"; echo; openssl rand -base64 600; echo "-----END RSA PRIVATE KEY-----"; } >enc
+{ echo "$pem_begin"; echo "Proc-Type: 4,ENCRYPTED"; echo; openssl rand -base64 600; echo "$pem_end"; } >enc
 git add . && git commit -qm merge-enc
 expect fail "gitleaks: an encrypted private key in a merge is found" "found a secret" -- \
   env EVENT=pull_request BASE=enc-main HEAD=enc bash "$gl"
@@ -405,7 +407,7 @@ expect fail "gitleaks: a key that a merge takes from a binary file is found" "fo
 # Rare shapes that must not fail a clean merge: a private key on one line, a
 # path that starts with a colon, and a commit message with a huge line.
 git checkout -q -b odd "$tip"
-{ seq 1 9; printf '{"private_key": "-----BEGIN PRIVATE KEY-----\\n%s\\n-----END PRIVATE KEY-----"}\n' "$(openssl rand -hex 90)"; seq 11 20; } >sa.json
+{ seq 1 9; printf '{"private_key": "%s\\n%s\\n%s"}\n' "$pem_begin" "$(openssl rand -hex 90)" "$pem_end"; seq 11 20; } >sa.json
 git add . && git commit -qm odd
 git checkout -q -b odd-main && sed -i 's/^20$/main/' sa.json && echo x >:memory: && git add . && git commit -qm odd-main
 git checkout -q -b odd-side odd && sed -i 's/^1$/side/' sa.json && head -c 70000 /dev/zero | tr '\0' m | git commit -qaF -
@@ -414,7 +416,7 @@ echo own >>sa.json && git commit -qa --amend --no-edit
 expect pass "gitleaks: a clean merge of odd files passes" "scanned 1 commit\(s\) of the merges" -- \
   env EVENT=pull_request BASE=odd-main HEAD=odd-side bash "$gl"
 # A new private key in a merge, while another file there has the same BEGIN line.
-pem() { echo "KEY='-----BEGIN RSA PRIVATE KEY-----"; openssl rand -base64 600; echo "-----END RSA PRIVATE KEY-----"; }
+pem() { echo "KEY='$pem_begin"; openssl rand -base64 600; echo "$pem_end"; }
 git checkout -q -b pem "$tip" && pem >fixture.txt && git add . && git commit -qm pem
 git checkout -q -b pem-main && echo main >>fixture.txt && git commit -qam pem-main
 git checkout -q -b pem-side pem && sed -i '1i side' fixture.txt && git commit -qam pem-side

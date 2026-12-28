@@ -31,10 +31,11 @@
 # Not covered in a PR or push:
 #   - a UTF-16 file. The scheduled scan does not find a key in it either,
 #     because gitleaks matches bytes and does not decode it.
-#   - any other file with a NUL byte, which git takes for binary. `git log --text`
-#     would show it, but a scan of one 40 MB program then took 4 minutes and
-#     reported random bytes as keys. The scheduled scan reads such files,
-#     except programs, archives, databases and PDFs.
+#   - any other file that has a NUL byte, or had one before the commit: git
+#     takes it for binary and shows no lines. `git log --text` would, but a scan
+#     of one 40 MB program then took 4 minutes and reported random bytes as
+#     keys. The scheduled scan reads such files, except programs, archives,
+#     databases and PDFs.
 #   - a private key put between BEGIN and END lines that were there before: a
 #     diff holds only the new lines, and gitleaks knows such a key by its BEGIN
 #     line. The scheduled scan of the whole files finds it.
