@@ -397,10 +397,12 @@ expect pass "gitleaks: the fingerprint of a key in a merge passes" "scanned 1 co
 rm .gitleaksignore .gitleaks.toml base.toml
 # A merge without a conflict changes a file that holds an old key.
 git checkout -q -b old "$tip"
-{ seq 1 20; printf 'aws_access_key_id = %s\n' "$key"; seq 21 40; } >old.txt
+# The key is the last line, with no newline after it, and the branch renames
+# the file: neither may make the line look new.
+{ seq 1 40; printf 'aws_access_key_id = %s' "$key"; } >old.txt
 git add . && git commit -qm old
 git checkout -q -b old-main && sed -i 's/^40$/main/' old.txt && git commit -qam old-main
-git checkout -q -b old-side old && sed -i '1i side' old.txt && git commit -qam old-side
+git checkout -q -b old-side old && git mv old.txt new.txt && sed -i '1i side' new.txt && git commit -qam old-side
 git merge -q old-main >/dev/null 2>&1
 expect pass "gitleaks: an old key in a file that a merge changes passes" "scanned 0 commit\(s\) of the merges" -- \
   env EVENT=pull_request BASE=old-main HEAD=old-side bash "$gl"

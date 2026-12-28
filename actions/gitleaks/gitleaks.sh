@@ -27,8 +27,12 @@
 # commit, so a key saved in such a file or typed while resolving a merge went
 # unread. --text shows every file as text, whatever .gitattributes says. For
 # merges see merge_commits. An inline gitleaks:allow comment is ignored: it
-# would hide a secret with no trace in the log. A UTF-16 file is not covered:
-# gitleaks matches bytes and does not decode it.
+# would hide a secret with no trace in the log.
+#
+# Not covered: a UTF-16 file, because gitleaks matches bytes and does not
+# decode it, and a private key put between BEGIN and END lines that were there
+# before, because a diff holds only the new lines and gitleaks knows such a key
+# by its BEGIN line. The scheduled scan of the whole files finds the second.
 #
 # A false positive goes in .gitleaksignore as file:rule:line, or in the repo's
 # .gitleaks.toml allowlist; both are read from the repo root. The fingerprint
@@ -173,21 +177,26 @@ merge_commits() {
     # The files that differ from every parent. A file taken from one parent
     # was read in the commit it came from.
     git diff-tree -r -c --no-commit-id --name-only -z "$sha" >"$tmp/paths" || return 1
+    [ -s "$tmp/paths" ] || continue
+    # The old lines: every line of every file that the merge changed or
+    # deleted from a parent. Not only the file of the same name, because the
+    # other side of the merge may have renamed it.
+    for parent in $parents; do
+      git diff-tree -r --no-renames --diff-filter=DMT "$parent" "$sha" || return 1
+    done | awk '{ print $3 }' | sort -u | git cat-file --batch >"$tmp/old" || return 1
     : >"$tmp/index-info"
     while IFS= read -r -d '' path; do
       # A deleted file has no entry, and a submodule is not a blob.
       meta="$(git --literal-pathspecs ls-tree --format='%(objectmode) %(objecttype) %(objectname)' "$sha" -- "$path")" || return 1
       read -r mode type blob <<<"$meta"
       [ "$type" = blob ] || continue
-      : >"$tmp/old"
-      for parent in $parents; do
-        # Not in this parent, or not a file there: then it has no old lines.
-        git cat-file blob "$parent:$path" >>"$tmp/old" 2>/dev/null && echo >>"$tmp/old"
-      done
       git cat-file blob "$blob" >"$tmp/new" || return 1
       LC_ALL=C awk -v old="$tmp/old" '
         BEGIN { while ((getline line < old) > 0) seen[line] = 1 }
         { print ($0 in seen) ? $0 : "" }' "$tmp/new" >"$tmp/base" || return 1
+      # awk ends every line. If the file does not end its last one, that line
+      # would differ and count as new.
+      if [ -n "$(tail -c 1 "$tmp/new" | tr '\0' x)" ]; then truncate -s -1 "$tmp/base" || return 1; fi
       base="$(git hash-object -w --no-filters "$tmp/base")" || return 1
       printf '%s %s\t%s\0' "$mode" "$base" "$path" >>"$tmp/index-info"
     done <"$tmp/paths"
@@ -213,8 +222,9 @@ case "${EVENT:-}" in
     if [ -z "$from" ] || [ -z "$to" ]; then not_scanned "The pull request event names no base or head commit."; fi ;;
   push)
     # The first push of a branch has no BEFORE, so its files are scanned
-    # instead. Callers run on pushes to main only, so that is a new repo;
-    # every other branch is scanned commit by commit in its PR.
+    # instead, not its history: a project that moves to a new repo can bring
+    # old, rotated secrets, and the push cannot be fixed. Callers run on
+    # pushes to main only, so every other branch is scanned in its PR.
     if [ -n "${BEFORE:-}" ] && [ "$BEFORE" != "$zero" ]; then from="$BEFORE" to="${AFTER:-}"; fi ;;
 esac
 

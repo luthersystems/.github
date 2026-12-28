@@ -442,9 +442,9 @@ the commits it was asked to. That is not a finding, and an ignore row does not
 help: the message says what is missing. It exists because gitleaks passes when
 git cannot read the range. From 2026-10-22 the job checked out one commit, so
 gitleaks scanned no commit of any PR or push, and passed. No later run looks
-back at those commits, so they were scanned once by hand in December 2026. A shallow checkout
-is now completed by the action, so a caller that pins an older `security.yml`
-is scanned too.
+back at those commits, so they were scanned once by hand in December 2026. A
+shallow checkout is now completed by the action, so a caller that pins an older
+`security.yml` is scanned too.
 
 ## Rollout
 
