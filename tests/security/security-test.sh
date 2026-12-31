@@ -165,6 +165,12 @@ git rm -q --cached cfn/stack.yaml
 # shellcheck disable=SC2016 # a literal ARM $schema key
 add arm/main.json '{"$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#"}'
 expect pass "detect: an ARM template counts" "^iac=true$" -- env SKIP_DIRS=tests bash "$ff"
+git rm -q --cached arm/main.json
+add k8s/pod.json '{"kind": "Pod", "apiVersion": "v1", "metadata": {"name": "x"}}'
+expect pass "detect: a Kubernetes manifest in JSON counts" "^iac=true$" -- env SKIP_DIRS=tests bash "$ff"
+git rm -q --cached k8s/pod.json
+printf 'apiVersion: v1\nkind: Pod\n' >./-r.yaml && git add ./-r.yaml
+expect pass "detect: a manifest whose name starts with - counts" "^iac=true$" -- env SKIP_DIRS=tests bash "$ff"
 add pkg/tests/a.py
 expect pass "detect: Python counts" "^code=true$" -- bash "$ff"
 expect pass "detect: not under a Semgrep exclude, at any depth" "^code=false$" -- env EXCLUDE=tests bash "$ff"
@@ -225,6 +231,15 @@ sed -i 's/trivy:ignore/tfsec:ignore/' Dockerfile
 git add . && git -c user.email=t@e -c user.name=t commit -qm z
 expect fail "trivy: a tfsec ignore with no expiry fails" "Inline Trivy ignore without an expiry" -- \
   env EXEMPTIONS= bash "$tv"
+for ignore in "# a reason first trivy:ignore:DS-0026" "# trivy:ignore:DS-0026 trivy:ignore:DS-0002:exp:$future" \
+  "# trivy:ws:default:ignore:DS-0026"; do
+  printf 'FROM alpine:3.20\nUSER 65534\n%s\nRUN true\n' "$ignore" >Dockerfile
+  expect fail "trivy: an ignore with no expiry fails: $ignore" "Dockerfile,line=3,title=Inline Trivy ignore without an expiry" -- \
+    env EXEMPTIONS= bash "$tv"
+done
+printf 'FROM alpine:3.20\nUSER 65534\n# trivy:ignore:DS-0026:exp:%s\nRUN true\n' "$future" >Dockerfile
+expect pass "trivy: an ignore with an expiry passes, with a skip-dir /x" "no High or Critical misconfiguration blocks" -- \
+  env SKIP_DIRS=/x EXEMPTIONS= bash "$tv"
 printf 'FROM alpine:3.20\nUSER 65534\nRUN true\n' >Dockerfile
 # shellcheck disable=SC2016 # the backticks are the README's own text
 printf 'Write `# trivy:ignore:<id>:exp:YYYY-MM-DD`, or # trivy:ignore:X in prose.\n' >README.md
@@ -267,6 +282,11 @@ sed -i 's/# nosemgrep: .*$/# nosem/' app.py
 git add . && git -c user.email=t@e -c user.name=t commit -qm v
 expect fail "semgrep: a bare nosem fails too" "nosemgrep without a rule id" -- \
   env RULES="$RULES" LANGS=python bash "$sg"
+printf 'x = 1  # \xe9 nosem\n' >latin1.py
+git add latin1.py
+expect fail "semgrep: a bare nosem fails in a line that is not UTF-8" "file=latin1.py,.*nosemgrep without a rule id" -- \
+  env LC_ALL=C.UTF-8 RULES="$RULES" LANGS=python bash "$sg"
+git rm -qf latin1.py
 # A path the gate prints with [ ] in it must match itself as a row, and the
 # rule id must read as in the registry when the rules sit under the repo.
 mkdir -p 'app/[route]'

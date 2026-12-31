@@ -38,9 +38,12 @@ if grep -qE '(\.tf|\.tf\.json|(^|/)(Dockerfile|Containerfile)(\.[^./]*)?|(^|/)Ch
   iac=true
 else
   while IFS= read -r f; do
+    f="./$f" # so that a name that starts with - is no option
     [ -f "$f" ] || continue
+    # A Kubernetes key can be in quotes, and in JSON anywhere on a line.
     # shellcheck disable=SC2016 # the $ in $schema is a literal ARM key
-    if { grep -qE '^apiVersion:' "$f" && grep -qE '^kind:' "$f"; } ||
+    if { grep -qE "(^|[^[:alnum:]_])apiVersion[\"']?[[:space:]]*:" "$f" &&
+         grep -qE "(^|[^[:alnum:]_])kind[\"']?[[:space:]]*:" "$f"; } ||
        grep -qE '^[[:space:]{"]*AWSTemplateFormatVersion"?[[:space:]]*:' "$f" ||
        grep -qE '"\$schema"[[:space:]]*:[[:space:]]*"https?://schema\.management\.azure\.com/schemas/[^"]*[dD]eploymentTemplate\.json' "$f"; then
       iac=true
