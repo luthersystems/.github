@@ -19,8 +19,11 @@ rules="$(cd "${RULES:?}" && pwd)"
 # count as bare too.
 # Only a comment counts (`#`, `//` or `/*` before it, as Semgrep needs), so
 # prose that names the syntax, such as a docstring, does not fail the gate.
-bare="$(git grep -nE '(#|//|/\*).*(^|[^[:alnum:]_])nosem(grep)?([^[:alnum:]_-]|$)' -- '*.py' '*.js' '*.jsx' '*.mjs' '*.cjs' '*.ts' '*.tsx' 2>/dev/null |
-  grep -vE 'nosem(grep)?[[:space:]]*:[[:space:]]*[[:alnum:]_]' || true)"
+# git grep exits 1 when nothing matches, and higher when git failed. Then an
+# empty list would pass a comment that hides a finding, so the gate fails.
+# LC_ALL=C: in a UTF-8 locale both greps miss a line that is not UTF-8.
+hits="$(LC_ALL=C git grep -nE '(#|//|/\*).*(^|[^[:alnum:]_])nosem(grep)?([^[:alnum:]_-]|$)' -- '*.py' '*.js' '*.jsx' '*.mjs' '*.cjs' '*.ts' '*.tsx')" || [ $? -eq 1 ] || exit 1
+bare="$(LC_ALL=C grep -vE 'nosem(grep)?[[:space:]]*:[[:space:]]*[[:alnum:]_]' <<<"$hits" || true)"
 if [ -n "$bare" ]; then
   while IFS= read -r hit; do
     f="${hit%%:*}" rest="${hit#*:}" n="${rest%%:*}"

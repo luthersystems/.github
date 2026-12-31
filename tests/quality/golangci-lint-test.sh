@@ -120,6 +120,10 @@ refute "lint: the clean module is not reported" "::error title=golangci-lint::.*
 # slower hosted one.
 expect pass "lint: the script's timeout overrides the config's" "" -- \
   env DIRS="$fx/tight-timeout" BASELINE_REPORT=false bash "$gl"
+# Not a repo with no Go module, which has nothing to lint and passes.
+mkdir -p "$work/nogit"
+expect fail "lint: no git repository fails" "not a git repository" -- \
+  env -u DIRS -C "$work/nogit" bash "$gl"
 # One budget for all modules: once it is spent, the next module fails by
 # name instead of the job running into its own limit.
 expect fail "lint: a spent budget names the module" "budget \(0s\) was spent before $fx/clean" -- \

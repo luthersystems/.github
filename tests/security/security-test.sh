@@ -137,8 +137,22 @@ det="$work/detect"
 mkdir -p "$det" && cd "$det" && git init -q .
 add() { mkdir -p "$(dirname "$1")" && printf '%s\n' "${2:-x}" >"$1" && git add "$1"; }
 expect pass "detect: nothing to scan" "^iac=false$" -- bash "$ff"
+fm="$root/actions/security-detect/find-go-modules.sh"
+modules() { echo "modules: $(LC_ALL=C.UTF-8 bash "$fm" | tr '\n' ' ' | cat -v)"; }
+expect pass "detect: no Go module" "^modules: $" -- modules
 add scripts/dockerfile-lint.sh
 expect pass "detect: a script named like a Dockerfile is not one" "^iac=false$" -- bash "$ff"
+# git puts the first path in quotes, and in a UTF-8 locale grep does not print
+# the second. Neither may hide a file from the scanners.
+for dir in 'é "x"' $'\xe9'; do
+  add "$dir/Dockerfile" 'FROM alpine'
+  expect pass "detect: a Dockerfile in $(printf %q "$dir") counts" "^iac=true$" -- env LC_ALL=C.UTF-8 bash "$ff"
+  git rm -rqf "$dir"
+done
+add $'\xe9/go.mod' "module x/latin1"
+add é/go.mod "module x/utf8"
+expect pass "detect: a Go module in such a directory" '^modules: M-CM-\) M-i $' -- modules
+git rm -rqf $'\xe9' é
 add tests/Dockerfile 'FROM alpine'
 expect pass "detect: a Dockerfile counts" "^iac=true$" -- bash "$ff"
 expect pass "detect: not when its directory is a Trivy skip-dir" "^iac=false$" -- env SKIP_DIRS=tests bash "$ff"
@@ -151,6 +165,12 @@ git rm -q --cached cfn/stack.yaml
 # shellcheck disable=SC2016 # a literal ARM $schema key
 add arm/main.json '{"$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#"}'
 expect pass "detect: an ARM template counts" "^iac=true$" -- env SKIP_DIRS=tests bash "$ff"
+git rm -q --cached arm/main.json
+add k8s/pod.json '{"kind": "Pod", "apiVersion": "v1", "metadata": {"name": "x"}}'
+expect pass "detect: a Kubernetes manifest in JSON counts" "^iac=true$" -- env SKIP_DIRS=tests bash "$ff"
+git rm -q --cached k8s/pod.json
+printf 'apiVersion: v1\nkind: Pod\n' >./-r.yaml && git add ./-r.yaml
+expect pass "detect: a manifest whose name starts with - counts" "^iac=true$" -- env SKIP_DIRS=tests bash "$ff"
 add pkg/tests/a.py
 expect pass "detect: Python counts" "^code=true$" -- bash "$ff"
 expect pass "detect: not under a Semgrep exclude, at any depth" "^code=false$" -- env EXCLUDE=tests bash "$ff"
@@ -158,6 +178,17 @@ expect pass "detect: not under a Semgrep exclude, at any depth" "^code=false$" -
 # match into no match (the bug was grep -q under pipefail).
 mkdir -p many && (cd many && seq -f 'f%.0f_with_a_long_name_to_fill_the_pipe.py' 1 4000 | xargs touch) && git add many
 expect pass "detect: a large repo still finds code" "^code=true$" -- bash "$ff"
+add go.mod "module x"
+add sub/go.mod "module x/sub"
+add vendor/y/go.mod "module y"
+expect pass "detect: the root module and one in a directory, not a vendored one" "^modules: [.] sub $" -- modules
+# Where git fails, each of these must fail, and so must Trivy's and Semgrep's
+# scripts below. An empty answer skips the checks that depend on it, or passes a
+# comment that hides a finding, and the gate stays green.
+mkdir -p "$work/nogit" && cd "$work/nogit" || exit 1
+for script in "$fm" "$ff" "$gv" "$gs"; do
+  expect fail "detect: no git repository fails $(basename "$script")" "not a git repository" -- env -u DIRS bash "$script"
+done
 cd "$root" || exit 1
 
 # --- trivy config ----------------------------------------------------------
@@ -200,14 +231,31 @@ sed -i 's/trivy:ignore/tfsec:ignore/' Dockerfile
 git add . && git -c user.email=t@e -c user.name=t commit -qm z
 expect fail "trivy: a tfsec ignore with no expiry fails" "Inline Trivy ignore without an expiry" -- \
   env EXEMPTIONS= bash "$tv"
+for ignore in "# a reason first trivy:ignore:DS-0026" "# trivy:ignore:DS-0026 trivy:ignore:DS-0002:exp:$future" \
+  "# trivy:ws:default:ignore:DS-0026" $'# \xc2\xa0trivy:ignore:DS-0026'; do
+  printf 'FROM alpine:3.20\nUSER 65534\n%s\nRUN true\n' "$ignore" >Dockerfile
+  expect fail "trivy: an ignore with no expiry fails: $ignore" "Dockerfile,line=3,title=Inline Trivy ignore without an expiry" -- \
+    env EXEMPTIONS= bash "$tv"
+done
+printf 'FROM alpine:3.20\nUSER 65534\n# trivy:ignore:DS-0026:exp:%s\nRUN true\n' "$future" >Dockerfile
+expect pass "trivy: an ignore with an expiry passes, with a skip-dir /x" "no High or Critical misconfiguration blocks" -- \
+  env SKIP_DIRS=/x EXEMPTIONS= bash "$tv"
 printf 'FROM alpine:3.20\nUSER 65534\nRUN true\n' >Dockerfile
 # shellcheck disable=SC2016 # the backticks are the README's own text
 printf 'Write `# trivy:ignore:<id>:exp:YYYY-MM-DD`, or # trivy:ignore:X in prose.\n' >README.md
+mkdir -p .github/workflows .github/actions/x .github/e2e
+echo '# Use trivy:ignore:<id> only with an expiry' | tee .github/workflows/x.yml >.github/actions/x/action.yml
 git add . && git -c user.email=t@e -c user.name=t commit -qm w
 expect pass "trivy: prose that names the syntax passes" "no High or Critical misconfiguration blocks" -- \
   env EXEMPTIONS= bash "$tv"
-cd "$work/empty" || exit 1
+printf 'apiVersion: v1\nkind: Pod\nmetadata:\n  name: x # trivy:ignore:*\n' >.github/e2e/pod.yaml
+git add .github/e2e
+expect fail "trivy: an ignore with no expiry in a manifest in .github/ fails" ".github/e2e/pod.yaml,line=4,title=Inline Trivy ignore without an expiry" -- \
+  env EXEMPTIONS= bash "$tv"
+cd "$work/empty" && git init -q . || exit 1
 expect pass "trivy: nothing to scan passes" "no High or Critical misconfiguration blocks" -- env EXEMPTIONS= bash "$tv"
+cd "$work/nogit" || exit 1
+expect fail "trivy: no git repository fails" "not a git repository" -- env EXEMPTIONS= bash "$tv"
 
 # --- semgrep ---------------------------------------------------------------
 sg="$root/actions/semgrep/semgrep.sh"
@@ -240,6 +288,11 @@ sed -i 's/# nosemgrep: .*$/# nosem/' app.py
 git add . && git -c user.email=t@e -c user.name=t commit -qm v
 expect fail "semgrep: a bare nosem fails too" "nosemgrep without a rule id" -- \
   env RULES="$RULES" LANGS=python bash "$sg"
+printf 'x = 1  # \xe9 nosem\n' >latin1.py
+git add latin1.py
+expect fail "semgrep: a bare nosem fails in a line that is not UTF-8" "file=latin1.py,.*nosemgrep without a rule id" -- \
+  env LC_ALL=C.UTF-8 RULES="$RULES" LANGS=python bash "$sg"
+git rm -qf latin1.py
 # A path the gate prints with [ ] in it must match itself as a row, and the
 # rule id must read as in the registry when the rules sit under the repo.
 mkdir -p 'app/[route]'
@@ -264,6 +317,8 @@ git rm -q .semgrepignore && git -c user.email=t@e -c user.name=t commit -qm s
 expect fail "semgrep: code under tests/ is scanned" "file=tests/app.py,.*not exempted" -- \
   env RULES="$RULES" LANGS=python EXCLUDE='app' bash "$sg"
 git rm -rq tests && git -c user.email=t@e -c user.name=t commit -qm r
+cd "$work/nogit" || exit 1
+expect fail "semgrep: no git repository fails" "not a git repository" -- env RULES="$RULES" bash "$sg"
 
 # --- gitleaks --------------------------------------------------------------
 gl="$root/actions/gitleaks/gitleaks.sh"

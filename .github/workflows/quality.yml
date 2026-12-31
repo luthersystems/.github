@@ -120,7 +120,8 @@ on:
           Runner for every job: auto, a label (ubuntu-latest) or a JSON array
           of labels (["self-hosted","luther-ci"]). auto takes the org variable
           LUTHER_CI_RUNNER, which only the private repos in the runner group
-          can read, and falls back to ubuntu-latest. See "Runners" in
+          can read, and falls back to ubuntu-latest. The small jobs use
+          ubuntu-slim in place of a label or ubuntu-latest. See "Runners" in
           docs/security-workflow.md.
         type: string
         required: false
@@ -156,9 +157,10 @@ on:
 jobs:
   detect:
     # auto, a plain label or a JSON array. auto reads the org variable
-    # LUTHER_CI_RUNNER (the private repos in the runner group); see the runner note in
-    # security.yml for why.
-    runs-on: ${{ fromJSON(inputs.runs-on != 'auto' && (startsWith(inputs.runs-on, '[') && inputs.runs-on || toJSON(inputs.runs-on)) || (github.event.repository.visibility != 'public' && vars.LUTHER_CI_RUNNER || '"ubuntu-latest"')) }}
+    # LUTHER_CI_RUNNER (the private repos in the runner group). A small job,
+    # as this one, runs on ubuntu-slim in place of a hosted label. See the
+    # runner note in security.yml for why.
+    runs-on: ${{ fromJSON(startsWith(inputs.runs-on, '[') && inputs.runs-on || inputs.runs-on == 'auto' && github.event.repository.visibility != 'public' && vars.LUTHER_CI_RUNNER || '"ubuntu-slim"') }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -176,7 +178,7 @@ jobs:
 
   work-markers:
     if: inputs.work-markers
-    runs-on: ${{ fromJSON(inputs.runs-on != 'auto' && (startsWith(inputs.runs-on, '[') && inputs.runs-on || toJSON(inputs.runs-on)) || (github.event.repository.visibility != 'public' && vars.LUTHER_CI_RUNNER || '"ubuntu-latest"')) }}
+    runs-on: ${{ fromJSON(startsWith(inputs.runs-on, '[') && inputs.runs-on || inputs.runs-on == 'auto' && github.event.repository.visibility != 'public' && vars.LUTHER_CI_RUNNER || '"ubuntu-slim"') }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -279,7 +281,7 @@ jobs:
   result:
     needs: [detect, work-markers, lint, api-break]
     if: always()
-    runs-on: ${{ fromJSON(inputs.runs-on != 'auto' && (startsWith(inputs.runs-on, '[') && inputs.runs-on || toJSON(inputs.runs-on)) || (github.event.repository.visibility != 'public' && vars.LUTHER_CI_RUNNER || '"ubuntu-latest"')) }}
+    runs-on: ${{ fromJSON(startsWith(inputs.runs-on, '[') && inputs.runs-on || inputs.runs-on == 'auto' && github.event.repository.visibility != 'public' && vars.LUTHER_CI_RUNNER || '"ubuntu-slim"') }}
     timeout-minutes: 5
     permissions:
       contents: read

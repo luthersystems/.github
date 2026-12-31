@@ -22,7 +22,7 @@
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-dirs="${DIRS:-$("$here/../security-detect/find-go-modules.sh")}"
+dirs="${DIRS:-$("$here/../security-detect/find-go-modules.sh")}" || exit 1
 baseline="${BASELINE:-$here/../../quality/golangci-baseline.yml}"
 report="${BASELINE_REPORT:-true}"
 # Why the timeout is set here and not left to each repo's .golangci.yml: the

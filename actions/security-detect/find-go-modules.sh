@@ -8,7 +8,16 @@
 # different list passes go-directories to the workflow instead.
 set -euo pipefail
 
-git ls-files -- '*go.mod' 'go.mod' 2>/dev/null |
-  grep -vE '(^|/)(vendor|testdata|node_modules)/' |
+# A path is bytes, and need not be UTF-8. In a UTF-8 locale grep leaves such a
+# path out of what it prints.
+export LC_ALL=C
+
+# Read git's list before the pipe. When git fails in a pipe, its error reads
+# as a repo with no Go module: the workflow then skips every Go check, and a
+# skipped check counts as passed. -z: git else quotes and escapes a path that
+# is not plain ASCII, and the result names no directory.
+files="$(git ls-files -z -- '*go.mod' 'go.mod' | tr '\0' '\n')"
+[ -n "$files" ] || exit 0
+grep -vE '(^|/)(vendor|testdata|node_modules)/' <<<"$files" |
   sed -e 's|/\?go\.mod$||' -e 's|^$|.|' |
   sort -u || true

@@ -7,7 +7,7 @@
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-dirs="${DIRS:-$("$here/../security-detect/find-go-modules.sh")}"
+dirs="${DIRS:-$("$here/../security-detect/find-go-modules.sh")}" || exit 1
 export GOTOOLCHAIN="${GOTOOLCHAIN:-auto}"
 failed=0
 for d in $dirs; do

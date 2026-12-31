@@ -186,7 +186,7 @@ The caller's job id must be `quality`, so the check is named
 | `apibreak-version` | `v1.85.0` | never; change the default here |
 | `goprivate` | `github.com/luthersystems/license` | the repo imports another private module |
 | `go-modules-kms` | `false` | the repo imports a private module and is one of the App's consumers; grant the job `id-token: write` ("Private Go modules" in security-workflow.md) |
-| `runs-on` | `auto`: the org variable `LUTHER_CI_RUNNER` on a private repo in the runner group, else `ubuntu-latest` (see "Runners" in [security-workflow.md](security-workflow.md#runners)) | a label or a JSON array of labels, for one fixed runner |
+| `runs-on` | `auto`: the org variable `LUTHER_CI_RUNNER` on a private repo in the runner group, else `ubuntu-latest` (see "Runners" in [security-workflow.md](security-workflow.md#runners)) | a label or a JSON array of labels, for one fixed runner; the small jobs use a JSON array only |
 
 ## Rollout
 
@@ -209,4 +209,5 @@ The caller's job id must be `quality`, so the check is named
 `tests/quality/work-markers-test.sh`, `tests/quality/golangci-lint-test.sh`
 and `tests/quality/api-break-test.sh` run each gate on cases that must fail
 and cases that must pass, and assert the reason in the log. The `CI`
-workflow runs them, and runs each action as a caller does.
+workflow runs them, and runs each action as a caller does. `quality-self.yml`
+runs the workflow itself on this repo, from the PR's own copy.

@@ -13,29 +13,39 @@ tmp="${RUNNER_TEMP:-$(mktemp -d)}"
 out="$tmp/trivy-config.json"
 
 # Leave out the same directories as the scan, so the grep below judges only
-# files Trivy reads.
+# files Trivy reads. Slashes at the ends go, as in security-detect/keep.py and
+# in Trivy: git takes /tests for a path outside the repo, and fails.
 skips=('**/node_modules' '**/.terraform' '**/vendor' '**/testdata')
 while IFS= read -r d; do
   [ -n "$d" ] && skips+=("$d")
-done <<<"${SKIP_DIRS:-}"
+done < <(sed -E 's|^[[:space:]/]+||; s|[[:space:]/]+$||' <<<"${SKIP_DIRS:-}")
 excl=()
 for d in "${skips[@]}"; do
-  excl+=(":(exclude,glob)${d%/}/**")
+  excl+=(":(exclude,glob)$d/**")
 done
 
-# An inline `trivy:ignore:<id>` comment hides a finding from the report, so
-# the gate never sees it. Trivy accepts an expiry on it (`:exp:YYYY-MM-DD`);
-# the fail rule says every exemption has one, so a comment without it fails.
-# Trivy also honours tfsec's older `tfsec:ignore:<id>`. Only a comment counts
-# (`#` or `//` before it), and only in the file types Trivy reads inline
-# ignores from (Dockerfiles by Trivy's own name test, see
-# security-detect/find-files.sh), so prose that names the syntax, or a
-# script named dockerfile-lint.sh, does not fail the gate.
-noexp="$(git grep -nE '(#|//)[[:space:]]*(trivy|tfsec):ignore:' -- \
+# An inline `trivy:ignore:<id>` hides a finding from the report, so the gate
+# never sees it. Trivy accepts an expiry on it (`:exp:YYYY-MM-DD`); the fail
+# rule says every exemption has one, so an ignore without it fails. Trivy also
+# honours tfsec's older `tfsec:ignore:<id>`, other keys before `ignore`, and an
+# ignore in any word of a line, with or without `#`, `//` or `/*` before it. So
+# each word is judged by itself: a line can hold two ignores and one date. Only
+# the file types Trivy reads inline ignores from count (Dockerfiles by Trivy's
+# own name test, see security-detect/find-files.sh), and no workflow or action in
+# .github/, which Trivy does not judge, so prose that names the syntax, or a
+# script named dockerfile-lint.sh, does not fail the gate. Trivy does judge a
+# Kubernetes manifest in .github/, so the rest of that directory counts.
+# git grep exits 1 when nothing matches, and higher when git failed. Then an
+# empty list would pass a comment that hides a finding, so the gate fails.
+# LC_ALL=C: in a UTF-8 locale both greps miss a line that is not UTF-8. There
+# [^[:graph:]] is a space or any byte that is not ASCII, because Trivy also trims
+# a no-break space.
+hits="$(LC_ALL=C git grep -onE '(^|[^[:graph:]])[#/*]*(trivy|tfsec):([^[:space:]]+:)?ignore:[^[:space:]]*' -- \
   '*.tf' '*.tf.json' '*.tfvars' '*.hcl' '*.yaml' '*.yml' '*.json' \
   ':(glob)**/Dockerfile' ':(glob)**/Dockerfile.*' ':(glob)**/Containerfile' ':(glob)**/Containerfile.*' \
-  ':(glob,icase)**/*.dockerfile' ':(glob,icase)**/*.containerfile' "${excl[@]}" 2>/dev/null |
-  grep -v ':exp:' || true)"
+  ':(glob,icase)**/*.dockerfile' ':(glob,icase)**/*.containerfile' \
+  ':(exclude,glob).github/workflows/*.y*ml' ':(exclude,glob).github/actions/**/action.y*ml' "${excl[@]}")" || [ $? -eq 1 ] || exit 1
+noexp="$(LC_ALL=C grep -v ':exp:' <<<"$hits" || true)"
 if [ -n "$noexp" ]; then
   while IFS= read -r hit; do
     f="${hit%%:*}" rest="${hit#*:}" n="${rest%%:*}"
