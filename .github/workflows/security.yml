@@ -197,16 +197,20 @@ on:
 # label or a JSON array gets exactly that. The expression is repeated on
 # every job (GitHub has no shared runs-on); ci.yml checks the copies match.
 #
-# The small jobs have an expression of their own: detect, secrets,
-# dependencies and result here, detect, work-markers and result in
-# quality.yml. Each works for seconds, and GitHub bills at least a minute for
-# each, on every push. So on a hosted runner they use ubuntu-slim, one x64
-# CPU at a third of the price of ubuntu-latest, also when the caller passes a
-# label, which is there for the jobs that build. A JSON array still names the
-# runner of every job. Public repos pay for neither, but use ubuntu-slim too,
-# so this repo's own runs test what the private repos run.
-# ubuntu-slim has git, jq, curl, Python and Node.js. It has no Docker daemon,
-# and it stops a job after 15 minutes, so a job that needs more is not small.
+# The small jobs have an expression of their own: detect and result here,
+# detect, work-markers and result in quality.yml. Each works for seconds, and
+# GitHub bills at least a minute for each, on every push. So on a hosted
+# runner they use ubuntu-slim, one x64 CPU at a third of the price of
+# ubuntu-latest, also when the caller passes a label, which is there for the
+# jobs that build. A JSON array still names the runner of every job. Public
+# repos pay for neither, but use ubuntu-slim too, so this repo's own runs test
+# what the private repos run.
+#
+# secrets and dependencies are not small, although both take seconds when
+# their scanner is cached. When it is not, they build it. On ubuntu-slim that
+# took 140 s for gitleaks and 382 s for osv-scanner, on ubuntu-latest 26 s and
+# 111 s, so the cheaper minute saved nothing. ubuntu-slim also has no Docker
+# daemon, and it stops a job after 15 minutes.
 
 jobs:
   detect:
@@ -286,7 +290,7 @@ jobs:
           directories: ${{ needs.detect.outputs.go-directories }}
 
   secrets:
-    runs-on: ${{ fromJSON(startsWith(inputs.runs-on, '[') && inputs.runs-on || inputs.runs-on == 'auto' && github.event.repository.visibility != 'public' && vars.LUTHER_CI_RUNNER || '"ubuntu-slim"') }}
+    runs-on: ${{ fromJSON(inputs.runs-on != 'auto' && (startsWith(inputs.runs-on, '[') && inputs.runs-on || toJSON(inputs.runs-on)) || (github.event.repository.visibility != 'public' && vars.LUTHER_CI_RUNNER || '"ubuntu-latest"')) }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -310,7 +314,7 @@ jobs:
       - uses: luthersystems/.github/actions/gitleaks@v1
 
   dependencies:
-    runs-on: ${{ fromJSON(startsWith(inputs.runs-on, '[') && inputs.runs-on || inputs.runs-on == 'auto' && github.event.repository.visibility != 'public' && vars.LUTHER_CI_RUNNER || '"ubuntu-slim"') }}
+    runs-on: ${{ fromJSON(inputs.runs-on != 'auto' && (startsWith(inputs.runs-on, '[') && inputs.runs-on || toJSON(inputs.runs-on)) || (github.event.repository.visibility != 'public' && vars.LUTHER_CI_RUNNER || '"ubuntu-latest"')) }}
     timeout-minutes: 20
     permissions:
       contents: read

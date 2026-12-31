@@ -30,7 +30,7 @@ export GOTOOLCHAIN="${GOTOOLCHAIN:-auto}"
 
 dirs="${DIRS:-}"
 if [ -z "$dirs" ]; then
-  dirs="$("$here/../security-detect/find-go-modules.sh")"
+  dirs="$("$here/../security-detect/find-go-modules.sh")" || exit 1
 fi
 if [ -z "$dirs" ]; then
   echo "govulncheck: no go.mod found; nothing to scan"

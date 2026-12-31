@@ -289,14 +289,14 @@ visibility is ever widened to a public repo. To move every listed repo back
 to hosted runners, for example while the GCP pool is down, set the variable
 to `"ubuntu-latest"` there: no workflow change is needed.
 
-**The small jobs use `ubuntu-slim` on a hosted runner:** `detect`, `secrets`,
-`dependencies` and `result` here, and `detect`, `work-markers` and `result` in
-the [quality workflow](quality-workflow.md). Each works for seconds, but GitHub bills at least one
-minute for every job, on every push. `ubuntu-slim` has one x64 CPU and costs a
-third of `ubuntu-latest`. So these jobs take it in place of `ubuntu-latest`
-and of a label in `runs-on`, which is there for the jobs that build. A job on
-it has no Docker daemon and stops after 15 minutes. To put every job on one
-runner, pass a JSON array, such as `["ubuntu-latest"]`.
+**The small jobs use `ubuntu-slim` on a hosted runner:** `detect` and `result`
+here, and `detect`, `work-markers` and `result` in the
+[quality workflow](quality-workflow.md). Each works for seconds, but GitHub
+bills at least one minute for every job, on every push. `ubuntu-slim` has one
+x64 CPU and costs a third of `ubuntu-latest`. So these jobs take it in place
+of `ubuntu-latest`, and of a label in `runs-on`, which is there for the jobs
+that build. To put every job on one runner, pass a JSON array, such as
+`["ubuntu-latest"]`.
 
 ### The drift issue
 

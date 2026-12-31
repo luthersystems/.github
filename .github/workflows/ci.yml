@@ -73,13 +73,24 @@ jobs:
           runners="$(awk '
             /^  [a-z-]+:$/ { job = $1 }
             sub(/^    runs-on: /, "") && !(job == "autofix:" && $0 == "ubuntu-latest") {
-              print (job ~ /^(detect|work-markers|secrets|dependencies|result):$/ ? "small" : "other"), $0
+              print (job ~ /^(detect|work-markers|result):$/ ? "small" : "other"), $0
             }' .github/workflows/security.yml .github/workflows/quality.yml | sort -u)"
           small="$(grep '^small ' <<<"$runners" || true)"
           other="$(grep '^other ' <<<"$runners" || true)"
           if [ "$(wc -l <<<"$runners")" -ne 2 ] || [[ "$small" != *ubuntu-slim* ]] || [[ "$other" != *ubuntu-latest* ]]; then
             grep -n '^    runs-on:' .github/workflows/security.yml .github/workflows/quality.yml
             echo "::error::security.yml and quality.yml must use one runs-on expression for the small jobs, with ubuntu-slim, and one for all others, with ubuntu-latest"
+            exit 1
+          fi
+      # `cond && 0 || 1` is always 1, because 0 is false in an expression.
+      # security.yml chose its fetch-depth that way, and the secret scan read
+      # no commit of any PR or push for two months while it passed. actionlint
+      # accepts the form, so it is refused here. '0' in quotes is true.
+      - name: Check no expression picks a value that is false
+        run: |
+          set -euo pipefail
+          if grep -rnE "&& *(0|false|null|'') *\|\|" .github/workflows actions --include='*.yml' | grep -vE '^[^:]+:[0-9]+: *#'; then
+            echo "::error::an expression above never picks the value after &&, because that value is false. Quote it, or swap the branches."
             exit 1
           fi
       - name: Run actionlint

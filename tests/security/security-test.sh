@@ -137,6 +137,9 @@ det="$work/detect"
 mkdir -p "$det" && cd "$det" && git init -q .
 add() { mkdir -p "$(dirname "$1")" && printf '%s\n' "${2:-x}" >"$1" && git add "$1"; }
 expect pass "detect: nothing to scan" "^iac=false$" -- bash "$ff"
+fm="$root/actions/security-detect/find-go-modules.sh"
+modules() { echo "modules: $(bash "$fm" | tr '\n' ' ')"; }
+expect pass "detect: no Go module" "^modules: $" -- modules
 add scripts/dockerfile-lint.sh
 expect pass "detect: a script named like a Dockerfile is not one" "^iac=false$" -- bash "$ff"
 add tests/Dockerfile 'FROM alpine'
@@ -158,6 +161,16 @@ expect pass "detect: not under a Semgrep exclude, at any depth" "^code=false$" -
 # match into no match (the bug was grep -q under pipefail).
 mkdir -p many && (cd many && seq -f 'f%.0f_with_a_long_name_to_fill_the_pipe.py' 1 4000 | xargs touch) && git add many
 expect pass "detect: a large repo still finds code" "^code=true$" -- bash "$ff"
+add go.mod "module x"
+add sub/go.mod "module x/sub"
+add vendor/y/go.mod "module y"
+expect pass "detect: the root module and one in a directory, not a vendored one" "^modules: [.] sub $" -- modules
+# Where git cannot list the files, each of these must fail. An empty answer
+# would skip the checks that depend on it, and a skipped check counts as passed.
+mkdir -p "$work/nogit" && cd "$work/nogit" || exit 1
+for script in "$fm" "$ff" "$gv" "$gs"; do
+  expect fail "detect: no git repository fails $(basename "$script")" "not a git repository" -- env -u DIRS bash "$script"
+done
 cd "$root" || exit 1
 
 # --- trivy config ----------------------------------------------------------

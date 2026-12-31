@@ -20,7 +20,10 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-files="$(git ls-files | grep -vE '(^|/)(vendor|node_modules|testdata)/' || true)"
+# Two steps, so that an error of git fails the job. In one pipe it would read
+# as a repo with nothing to scan, and a skipped scan counts as passed.
+files="$(git ls-files)"
+files="$(grep -vE '(^|/)(vendor|node_modules|testdata)/' <<<"$files" || true)"
 
 iac=false code=false
 iacfiles="$(python3 -B "$here/keep.py" iac <<<"$files")"

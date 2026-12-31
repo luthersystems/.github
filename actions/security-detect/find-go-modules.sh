@@ -8,7 +8,11 @@
 # different list passes go-directories to the workflow instead.
 set -euo pipefail
 
-git ls-files -- '*go.mod' 'go.mod' 2>/dev/null |
-  grep -vE '(^|/)(vendor|testdata|node_modules)/' |
+# Read git's list before the pipe. When git fails in a pipe, its error reads
+# as a repo with no Go module: the workflow then skips every Go check, and a
+# skipped check counts as passed.
+files="$(git ls-files -- '*go.mod' 'go.mod')"
+[ -n "$files" ] || exit 0
+grep -vE '(^|/)(vendor|testdata|node_modules)/' <<<"$files" |
   sed -e 's|/\?go\.mod$||' -e 's|^$|.|' |
   sort -u || true
