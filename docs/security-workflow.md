@@ -247,7 +247,7 @@ rule gets a warning.
 |---|---|---|
 | `go-directories` | every `go.mod` outside `vendor/`, `testdata/`, `node_modules/` | the repo must skip a module, or scan one in such a directory |
 | `govulncheck-exemptions` | `.github/security/govulncheck-exemptions.txt` | the repo keeps its exemptions elsewhere |
-| `gosec` | `true` | never, unless gosec cannot type-check the repo yet |
+| `gosec` | `true` | gosec cannot type-check the repo yet; or, on the events that `quality / lint` runs on, the repo's `.golangci.yml` enables gosec, so that job has found the same already |
 | `osv-exclude` | none | a directory holds test lockfiles with known vulnerabilities |
 | `goprivate` | `github.com/luthersystems/license` | the repo imports another private module |
 | `go-modules-kms` | `false` | the repo imports a private module and is one of the App's consumers; grant the job `id-token: write` |
@@ -258,7 +258,7 @@ rule gets a warning.
 | `semgrep-exemptions` | `.github/security/semgrep-exemptions.txt` | the repo keeps its exemptions elsewhere |
 | `semgrep-exclude` | none (`testdata`, `vendor` and `node_modules` always) | generated or third-party code |
 | `drift-issue` | `true` | the repo tracks scheduled failures another way |
-| `runs-on` | `auto` (see [Runners](#runners)) | the repo needs one fixed runner: a label, or a JSON array such as `["self-hosted","luther-ci-ondemand"]` |
+| `runs-on` | `auto` (see [Runners](#runners)) | the repo needs one fixed runner: a label, or a JSON array such as `["self-hosted","luther-ci-ondemand"]`, which the small jobs use too |
 | `autofix` | `false` | the repo wants Claude to propose fixes for scheduled scan failures (see [Auto-fix](#auto-fix)) |
 | `autofix-model` | `us.anthropic.claude-opus-5-5` | a cheaper or newer Bedrock model is wanted |
 
@@ -288,6 +288,15 @@ also checks `github.event.repository.visibility`, in case the variable's
 visibility is ever widened to a public repo. To move every listed repo back
 to hosted runners, for example while the GCP pool is down, set the variable
 to `"ubuntu-latest"` there: no workflow change is needed.
+
+**The small jobs use `ubuntu-slim` on a hosted runner:** `detect`, `secrets`,
+`dependencies` and `result` here, and `detect`, `work-markers` and `result` in
+the [quality workflow](quality-workflow.md). Each works for seconds, but GitHub bills at least one
+minute for every job, on every push. `ubuntu-slim` has one x64 CPU and costs a
+third of `ubuntu-latest`. So these jobs take it in place of `ubuntu-latest`
+and of a label in `runs-on`, which is there for the jobs that build. A job on
+it has no Docker daemon and stops after 15 minutes. To put every job on one
+runner, pass a JSON array, such as `["ubuntu-latest"]`.
 
 ### The drift issue
 

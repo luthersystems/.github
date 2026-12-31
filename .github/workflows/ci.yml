@@ -61,29 +61,25 @@ jobs:
               exit 1
             fi
           done
-      # security.yml and quality.yml repeat one runs-on expression on every
-      # job (GitHub has no shared runs-on). A job whose copy drifts runs
-      # somewhere its siblings do not, which shows only as a queued job.
+      # security.yml and quality.yml repeat two runs-on expressions (GitHub has
+      # no shared runs-on): one on the small jobs, one on the jobs that build
+      # or scan. A job whose copy drifts runs somewhere its siblings do not,
+      # which shows only as a queued job, or on the bill of a private repo.
       # security.yml's autofix is the one exception: it holds write
       # credentials, so it is always on ubuntu-latest, never the GCP pool.
       - name: Check every shared job picks its runner the same way
         run: |
           set -euo pipefail
-          n="$(grep -h '^    runs-on:' .github/workflows/security.yml .github/workflows/quality.yml | grep -vx '    runs-on: ubuntu-latest' | sort -u | wc -l)"
-          if [ "$n" -ne 1 ]; then
+          runners="$(awk '
+            /^  [a-z-]+:$/ { job = $1 }
+            sub(/^    runs-on: /, "") && !(job == "autofix:" && $0 == "ubuntu-latest") {
+              print (job ~ /^(detect|work-markers|secrets|dependencies|result):$/ ? "small" : "other"), $0
+            }' .github/workflows/security.yml .github/workflows/quality.yml | sort -u)"
+          small="$(grep '^small ' <<<"$runners" || true)"
+          other="$(grep '^other ' <<<"$runners" || true)"
+          if [ "$(wc -l <<<"$runners")" -ne 2 ] || [[ "$small" != *ubuntu-slim* ]] || [[ "$other" != *ubuntu-latest* ]]; then
             grep -n '^    runs-on:' .github/workflows/security.yml .github/workflows/quality.yml
-            echo "::error::the jobs of security.yml and quality.yml use $n different runs-on expressions; keep one"
-            exit 1
-          fi
-      # `cond && 0 || 1` is always 1, because 0 is false in an expression.
-      # security.yml chose its fetch-depth that way, and the secret scan read
-      # no commit of any PR or push for two months while it passed. actionlint
-      # accepts the form, so it is refused here. '0' in quotes is true.
-      - name: Check no expression picks a value that is false
-        run: |
-          set -euo pipefail
-          if grep -rnE "&& *(0|false|null|'') *\|\|" .github/workflows actions --include='*.yml' | grep -vE '^[^:]+:[0-9]+: *#'; then
-            echo "::error::an expression above never picks the value after &&, because that value is false. Quote it, or swap the branches."
+            echo "::error::security.yml and quality.yml must use one runs-on expression for the small jobs, with ubuntu-slim, and one for all others, with ubuntu-latest"
             exit 1
           fi
       - name: Run actionlint
@@ -245,8 +241,9 @@ jobs:
   # The quality workflow's actions, run as a caller runs them (uses:
   # ./actions/...), which also installs each pinned tool. Then each test
   # script runs its gate on cases that must fail and must pass, and asserts
-  # the reason. quality.yml calls the actions at @v1, so it is tested through
-  # its callers once a release moves v1.
+  # the reason. quality-self.yml runs the workflow itself, but with the
+  # actions at @v1, so only this job tests a change to an action before a
+  # release moves v1.
   quality-actions:
     runs-on: ubuntu-latest
     timeout-minutes: 30

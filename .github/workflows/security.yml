@@ -139,7 +139,9 @@ on:
           label (ubuntu-latest) or a JSON array of labels
           (["self-hosted","luther-ci"]). auto takes the org variable
           LUTHER_CI_RUNNER, which only the private repos in the runner group
-          can read, and falls back to ubuntu-latest. See docs/security-workflow.md, "Runners".
+          can read, and falls back to ubuntu-latest. The small jobs use
+          ubuntu-slim in place of a label or ubuntu-latest. See
+          docs/security-workflow.md, "Runners".
         type: string
         required: false
         default: auto
@@ -194,10 +196,21 @@ on:
 # hosted runners at once, with no workflow change. A caller that passes a
 # label or a JSON array gets exactly that. The expression is repeated on
 # every job (GitHub has no shared runs-on); ci.yml checks the copies match.
+#
+# The small jobs have an expression of their own: detect, secrets,
+# dependencies and result here, detect, work-markers and result in
+# quality.yml. Each works for seconds, and GitHub bills at least a minute for
+# each, on every push. So on a hosted runner they use ubuntu-slim, one x64
+# CPU at a third of the price of ubuntu-latest, also when the caller passes a
+# label, which is there for the jobs that build. A JSON array still names the
+# runner of every job. Public repos pay for neither, but use ubuntu-slim too,
+# so this repo's own runs test what the private repos run.
+# ubuntu-slim has git, jq, curl, Python and Node.js. It has no Docker daemon,
+# and it stops a job after 15 minutes, so a job that needs more is not small.
 
 jobs:
   detect:
-    runs-on: ${{ fromJSON(inputs.runs-on != 'auto' && (startsWith(inputs.runs-on, '[') && inputs.runs-on || toJSON(inputs.runs-on)) || (github.event.repository.visibility != 'public' && vars.LUTHER_CI_RUNNER || '"ubuntu-latest"')) }}
+    runs-on: ${{ fromJSON(startsWith(inputs.runs-on, '[') && inputs.runs-on || inputs.runs-on == 'auto' && github.event.repository.visibility != 'public' && vars.LUTHER_CI_RUNNER || '"ubuntu-slim"') }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -273,7 +286,7 @@ jobs:
           directories: ${{ needs.detect.outputs.go-directories }}
 
   secrets:
-    runs-on: ${{ fromJSON(inputs.runs-on != 'auto' && (startsWith(inputs.runs-on, '[') && inputs.runs-on || toJSON(inputs.runs-on)) || (github.event.repository.visibility != 'public' && vars.LUTHER_CI_RUNNER || '"ubuntu-latest"')) }}
+    runs-on: ${{ fromJSON(startsWith(inputs.runs-on, '[') && inputs.runs-on || inputs.runs-on == 'auto' && github.event.repository.visibility != 'public' && vars.LUTHER_CI_RUNNER || '"ubuntu-slim"') }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -297,7 +310,7 @@ jobs:
       - uses: luthersystems/.github/actions/gitleaks@v1
 
   dependencies:
-    runs-on: ${{ fromJSON(inputs.runs-on != 'auto' && (startsWith(inputs.runs-on, '[') && inputs.runs-on || toJSON(inputs.runs-on)) || (github.event.repository.visibility != 'public' && vars.LUTHER_CI_RUNNER || '"ubuntu-latest"')) }}
+    runs-on: ${{ fromJSON(startsWith(inputs.runs-on, '[') && inputs.runs-on || inputs.runs-on == 'auto' && github.event.repository.visibility != 'public' && vars.LUTHER_CI_RUNNER || '"ubuntu-slim"') }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -370,7 +383,7 @@ jobs:
   result:
     needs: [detect, govulncheck, gosec, secrets, dependencies, iac, sast]
     if: always()
-    runs-on: ${{ fromJSON(inputs.runs-on != 'auto' && (startsWith(inputs.runs-on, '[') && inputs.runs-on || toJSON(inputs.runs-on)) || (github.event.repository.visibility != 'public' && vars.LUTHER_CI_RUNNER || '"ubuntu-latest"')) }}
+    runs-on: ${{ fromJSON(startsWith(inputs.runs-on, '[') && inputs.runs-on || inputs.runs-on == 'auto' && github.event.repository.visibility != 'public' && vars.LUTHER_CI_RUNNER || '"ubuntu-slim"') }}
     timeout-minutes: 5
     permissions:
       issues: write # the security-drift issue on scheduled runs
