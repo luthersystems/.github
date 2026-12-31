@@ -138,21 +138,21 @@ mkdir -p "$det" && cd "$det" && git init -q .
 add() { mkdir -p "$(dirname "$1")" && printf '%s\n' "${2:-x}" >"$1" && git add "$1"; }
 expect pass "detect: nothing to scan" "^iac=false$" -- bash "$ff"
 fm="$root/actions/security-detect/find-go-modules.sh"
-modules() { echo "modules: $(LC_ALL=C.UTF-8 bash "$fm" | tr '\n' ' ')"; }
+modules() { echo "modules: $(LC_ALL=C.UTF-8 bash "$fm" | tr '\n' ' ' | cat -v)"; }
 expect pass "detect: no Go module" "^modules: $" -- modules
 add scripts/dockerfile-lint.sh
 expect pass "detect: a script named like a Dockerfile is not one" "^iac=false$" -- bash "$ff"
-# git puts the first path in quotes, and in a UTF-8 locale grep takes a list
-# with the second for a binary file. Neither may hide a file from the scanners.
+# git puts the first path in quotes, and in a UTF-8 locale grep does not print
+# the second. Neither may hide a file from the scanners.
 for dir in 'é "x"' $'\xe9'; do
   add "$dir/Dockerfile" 'FROM alpine'
   expect pass "detect: a Dockerfile in $(printf %q "$dir") counts" "^iac=true$" -- env LC_ALL=C.UTF-8 bash "$ff"
   git rm -rqf "$dir"
 done
-add $'a\xe9/go.mod' "module x/latin1"
+add $'\xe9/go.mod' "module x/latin1"
 add é/go.mod "module x/utf8"
-expect pass "detect: a Go module in a directory with an accent" " é $" -- modules
-git rm -rqf $'a\xe9' é
+expect pass "detect: a Go module in such a directory" '^modules: M-CM-\) M-i $' -- modules
+git rm -rqf $'\xe9' é
 add tests/Dockerfile 'FROM alpine'
 expect pass "detect: a Dockerfile counts" "^iac=true$" -- bash "$ff"
 expect pass "detect: not when its directory is a Trivy skip-dir" "^iac=false$" -- env SKIP_DIRS=tests bash "$ff"

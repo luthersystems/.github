@@ -8,8 +8,8 @@
 # different list passes go-directories to the workflow instead.
 set -euo pipefail
 
-# A path is bytes. In a UTF-8 locale, one path that is not UTF-8 makes grep take
-# the whole list for a binary file, and print none of it.
+# A path is bytes, and need not be UTF-8. In a UTF-8 locale grep leaves such a
+# path out of what it prints.
 export LC_ALL=C
 
 # Read git's list before the pipe. When git fails in a pipe, its error reads

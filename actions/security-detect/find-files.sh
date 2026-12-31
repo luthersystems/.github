@@ -19,8 +19,8 @@
 # dockerfile-lint.sh, is not one, and must not start a Trivy build.
 set -euo pipefail
 
-# A path is bytes. In a UTF-8 locale, one path that is not UTF-8 makes grep take
-# the whole list for a binary file, and print none of it.
+# A path is bytes, and need not be UTF-8. In a UTF-8 locale grep leaves such a
+# path out of what it prints.
 export LC_ALL=C
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
