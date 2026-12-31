@@ -31,15 +31,19 @@ done
 # ignore in any word of a line, with or without `#`, `//` or `/*` before it. So
 # each word is judged by itself: a line can hold two ignores and one date. Only
 # the file types Trivy reads inline ignores from count (Dockerfiles by Trivy's
-# own name test, see security-detect/find-files.sh), so prose that names the
-# syntax, or a script named dockerfile-lint.sh, does not fail the gate.
+# own name test, see security-detect/find-files.sh), and no workflow or other
+# YAML or JSON in .github/, so prose that names the syntax, or a script named
+# dockerfile-lint.sh, does not fail the gate.
 # git grep exits 1 when nothing matches, and higher when git failed. Then an
 # empty list would pass a comment that hides a finding, so the gate fails.
-# LC_ALL=C: in a UTF-8 locale both greps miss a line that is not UTF-8.
-hits="$(LC_ALL=C git grep -onE '(^|[[:space:]])[#/*]*(trivy|tfsec):([^[:space:]]+:)?ignore:[^[:space:]]*' -- \
+# LC_ALL=C: in a UTF-8 locale both greps miss a line that is not UTF-8. There
+# [^[:graph:]] is a space or any byte that is not ASCII, because Trivy also trims
+# a no-break space.
+hits="$(LC_ALL=C git grep -onE '(^|[^[:graph:]])[#/*]*(trivy|tfsec):([^[:space:]]+:)?ignore:[^[:space:]]*' -- \
   '*.tf' '*.tf.json' '*.tfvars' '*.hcl' '*.yaml' '*.yml' '*.json' \
   ':(glob)**/Dockerfile' ':(glob)**/Dockerfile.*' ':(glob)**/Containerfile' ':(glob)**/Containerfile.*' \
-  ':(glob,icase)**/*.dockerfile' ':(glob,icase)**/*.containerfile' "${excl[@]}")" || [ $? -eq 1 ] || exit 1
+  ':(glob,icase)**/*.dockerfile' ':(glob,icase)**/*.containerfile' \
+  ':(exclude,glob).github/**/*.y*ml' ':(exclude,glob).github/**/*.json' "${excl[@]}")" || [ $? -eq 1 ] || exit 1
 noexp="$(LC_ALL=C grep -v ':exp:' <<<"$hits" || true)"
 if [ -n "$noexp" ]; then
   while IFS= read -r hit; do

@@ -232,7 +232,7 @@ git add . && git -c user.email=t@e -c user.name=t commit -qm z
 expect fail "trivy: a tfsec ignore with no expiry fails" "Inline Trivy ignore without an expiry" -- \
   env EXEMPTIONS= bash "$tv"
 for ignore in "# a reason first trivy:ignore:DS-0026" "# trivy:ignore:DS-0026 trivy:ignore:DS-0002:exp:$future" \
-  "# trivy:ws:default:ignore:DS-0026"; do
+  "# trivy:ws:default:ignore:DS-0026" $'# \u00a0trivy:ignore:DS-0026'; do
   printf 'FROM alpine:3.20\nUSER 65534\n%s\nRUN true\n' "$ignore" >Dockerfile
   expect fail "trivy: an ignore with no expiry fails: $ignore" "Dockerfile,line=3,title=Inline Trivy ignore without an expiry" -- \
     env EXEMPTIONS= bash "$tv"
@@ -243,6 +243,7 @@ expect pass "trivy: an ignore with an expiry passes, with a skip-dir /x" "no Hig
 printf 'FROM alpine:3.20\nUSER 65534\nRUN true\n' >Dockerfile
 # shellcheck disable=SC2016 # the backticks are the README's own text
 printf 'Write `# trivy:ignore:<id>:exp:YYYY-MM-DD`, or # trivy:ignore:X in prose.\n' >README.md
+mkdir -p .github/workflows && echo '# Use trivy:ignore:<id> only with an expiry' >.github/workflows/x.yml
 git add . && git -c user.email=t@e -c user.name=t commit -qm w
 expect pass "trivy: prose that names the syntax passes" "no High or Critical misconfiguration blocks" -- \
   env EXEMPTIONS= bash "$tv"
