@@ -31,9 +31,10 @@ done
 # ignore in any word of a line, with or without `#`, `//` or `/*` before it. So
 # each word is judged by itself: a line can hold two ignores and one date. Only
 # the file types Trivy reads inline ignores from count (Dockerfiles by Trivy's
-# own name test, see security-detect/find-files.sh), and no workflow or other
-# YAML or JSON in .github/, so prose that names the syntax, or a script named
-# dockerfile-lint.sh, does not fail the gate.
+# own name test, see security-detect/find-files.sh), and no workflow or action in
+# .github/, which Trivy does not judge, so prose that names the syntax, or a
+# script named dockerfile-lint.sh, does not fail the gate. Trivy does judge a
+# Kubernetes manifest in .github/, so the rest of that directory counts.
 # git grep exits 1 when nothing matches, and higher when git failed. Then an
 # empty list would pass a comment that hides a finding, so the gate fails.
 # LC_ALL=C: in a UTF-8 locale both greps miss a line that is not UTF-8. There
@@ -43,7 +44,7 @@ hits="$(LC_ALL=C git grep -onE '(^|[^[:graph:]])[#/*]*(trivy|tfsec):([^[:space:]
   '*.tf' '*.tf.json' '*.tfvars' '*.hcl' '*.yaml' '*.yml' '*.json' \
   ':(glob)**/Dockerfile' ':(glob)**/Dockerfile.*' ':(glob)**/Containerfile' ':(glob)**/Containerfile.*' \
   ':(glob,icase)**/*.dockerfile' ':(glob,icase)**/*.containerfile' \
-  ':(exclude,glob).github/**/*.y*ml' ':(exclude,glob).github/**/*.json' "${excl[@]}")" || [ $? -eq 1 ] || exit 1
+  ':(exclude,glob).github/workflows/*.y*ml' ':(exclude,glob).github/actions/**/action.y*ml' "${excl[@]}")" || [ $? -eq 1 ] || exit 1
 noexp="$(LC_ALL=C grep -v ':exp:' <<<"$hits" || true)"
 if [ -n "$noexp" ]; then
   while IFS= read -r hit; do

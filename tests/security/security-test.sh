@@ -232,7 +232,7 @@ git add . && git -c user.email=t@e -c user.name=t commit -qm z
 expect fail "trivy: a tfsec ignore with no expiry fails" "Inline Trivy ignore without an expiry" -- \
   env EXEMPTIONS= bash "$tv"
 for ignore in "# a reason first trivy:ignore:DS-0026" "# trivy:ignore:DS-0026 trivy:ignore:DS-0002:exp:$future" \
-  "# trivy:ws:default:ignore:DS-0026" $'# \u00a0trivy:ignore:DS-0026'; do
+  "# trivy:ws:default:ignore:DS-0026" $'# \xc2\xa0trivy:ignore:DS-0026'; do
   printf 'FROM alpine:3.20\nUSER 65534\n%s\nRUN true\n' "$ignore" >Dockerfile
   expect fail "trivy: an ignore with no expiry fails: $ignore" "Dockerfile,line=3,title=Inline Trivy ignore without an expiry" -- \
     env EXEMPTIONS= bash "$tv"
@@ -243,9 +243,14 @@ expect pass "trivy: an ignore with an expiry passes, with a skip-dir /x" "no Hig
 printf 'FROM alpine:3.20\nUSER 65534\nRUN true\n' >Dockerfile
 # shellcheck disable=SC2016 # the backticks are the README's own text
 printf 'Write `# trivy:ignore:<id>:exp:YYYY-MM-DD`, or # trivy:ignore:X in prose.\n' >README.md
-mkdir -p .github/workflows && echo '# Use trivy:ignore:<id> only with an expiry' >.github/workflows/x.yml
+mkdir -p .github/workflows .github/actions/x .github/e2e
+echo '# Use trivy:ignore:<id> only with an expiry' | tee .github/workflows/x.yml >.github/actions/x/action.yml
 git add . && git -c user.email=t@e -c user.name=t commit -qm w
 expect pass "trivy: prose that names the syntax passes" "no High or Critical misconfiguration blocks" -- \
+  env EXEMPTIONS= bash "$tv"
+printf 'apiVersion: v1\nkind: Pod\nmetadata:\n  name: x # trivy:ignore:*\n' >.github/e2e/pod.yaml
+git add .github/e2e
+expect fail "trivy: an ignore with no expiry in a manifest in .github/ fails" ".github/e2e/pod.yaml,line=4,title=Inline Trivy ignore without an expiry" -- \
   env EXEMPTIONS= bash "$tv"
 cd "$work/empty" && git init -q . || exit 1
 expect pass "trivy: nothing to scan passes" "no High or Critical misconfiguration blocks" -- env EXEMPTIONS= bash "$tv"
