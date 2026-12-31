@@ -31,11 +31,13 @@ done
 # ignores from (Dockerfiles by Trivy's own name test, see
 # security-detect/find-files.sh), so prose that names the syntax, or a
 # script named dockerfile-lint.sh, does not fail the gate.
-noexp="$(git grep -nE '(#|//)[[:space:]]*(trivy|tfsec):ignore:' -- \
+# git grep exits 1 when nothing matches, and higher when git failed. Then an
+# empty list would pass a comment that hides a finding, so the gate fails.
+hits="$(git grep -nE '(#|//)[[:space:]]*(trivy|tfsec):ignore:' -- \
   '*.tf' '*.tf.json' '*.tfvars' '*.hcl' '*.yaml' '*.yml' '*.json' \
   ':(glob)**/Dockerfile' ':(glob)**/Dockerfile.*' ':(glob)**/Containerfile' ':(glob)**/Containerfile.*' \
-  ':(glob,icase)**/*.dockerfile' ':(glob,icase)**/*.containerfile' "${excl[@]}" 2>/dev/null |
-  grep -v ':exp:' || true)"
+  ':(glob,icase)**/*.dockerfile' ':(glob,icase)**/*.containerfile' "${excl[@]}")" || [ $? -eq 1 ] || exit 1
+noexp="$(grep -v ':exp:' <<<"$hits" || true)"
 if [ -n "$noexp" ]; then
   while IFS= read -r hit; do
     f="${hit%%:*}" rest="${hit#*:}" n="${rest%%:*}"

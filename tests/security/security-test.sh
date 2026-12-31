@@ -138,10 +138,21 @@ mkdir -p "$det" && cd "$det" && git init -q .
 add() { mkdir -p "$(dirname "$1")" && printf '%s\n' "${2:-x}" >"$1" && git add "$1"; }
 expect pass "detect: nothing to scan" "^iac=false$" -- bash "$ff"
 fm="$root/actions/security-detect/find-go-modules.sh"
-modules() { echo "modules: $(bash "$fm" | tr '\n' ' ')"; }
+modules() { echo "modules: $(LC_ALL=C.UTF-8 bash "$fm" | tr '\n' ' ')"; }
 expect pass "detect: no Go module" "^modules: $" -- modules
 add scripts/dockerfile-lint.sh
 expect pass "detect: a script named like a Dockerfile is not one" "^iac=false$" -- bash "$ff"
+# git puts the first path in quotes, and in a UTF-8 locale grep takes a list
+# with the second for a binary file. Neither may hide a file from the scanners.
+for dir in 'é "x"' $'\xe9'; do
+  add "$dir/Dockerfile" 'FROM alpine'
+  expect pass "detect: a Dockerfile in $(printf %q "$dir") counts" "^iac=true$" -- env LC_ALL=C.UTF-8 bash "$ff"
+  git rm -rqf "$dir"
+done
+add $'a\xe9/go.mod' "module x/latin1"
+add é/go.mod "module x/utf8"
+expect pass "detect: a Go module in a directory with an accent" " é $" -- modules
+git rm -rqf $'a\xe9' é
 add tests/Dockerfile 'FROM alpine'
 expect pass "detect: a Dockerfile counts" "^iac=true$" -- bash "$ff"
 expect pass "detect: not when its directory is a Trivy skip-dir" "^iac=false$" -- env SKIP_DIRS=tests bash "$ff"
@@ -165,8 +176,9 @@ add go.mod "module x"
 add sub/go.mod "module x/sub"
 add vendor/y/go.mod "module y"
 expect pass "detect: the root module and one in a directory, not a vendored one" "^modules: [.] sub $" -- modules
-# Where git cannot list the files, each of these must fail. An empty answer
-# would skip the checks that depend on it, and a skipped check counts as passed.
+# Where git fails, each of these must fail, and so must Trivy's and Semgrep's
+# scripts below. An empty answer skips the checks that depend on it, or passes a
+# comment that hides a finding, and the gate stays green.
 mkdir -p "$work/nogit" && cd "$work/nogit" || exit 1
 for script in "$fm" "$ff" "$gv" "$gs"; do
   expect fail "detect: no git repository fails $(basename "$script")" "not a git repository" -- env -u DIRS bash "$script"
@@ -219,8 +231,10 @@ printf 'Write `# trivy:ignore:<id>:exp:YYYY-MM-DD`, or # trivy:ignore:X in prose
 git add . && git -c user.email=t@e -c user.name=t commit -qm w
 expect pass "trivy: prose that names the syntax passes" "no High or Critical misconfiguration blocks" -- \
   env EXEMPTIONS= bash "$tv"
-cd "$work/empty" || exit 1
+cd "$work/empty" && git init -q . || exit 1
 expect pass "trivy: nothing to scan passes" "no High or Critical misconfiguration blocks" -- env EXEMPTIONS= bash "$tv"
+cd "$work/nogit" || exit 1
+expect fail "trivy: no git repository fails" "not a git repository" -- env EXEMPTIONS= bash "$tv"
 
 # --- semgrep ---------------------------------------------------------------
 sg="$root/actions/semgrep/semgrep.sh"
@@ -277,6 +291,8 @@ git rm -q .semgrepignore && git -c user.email=t@e -c user.name=t commit -qm s
 expect fail "semgrep: code under tests/ is scanned" "file=tests/app.py,.*not exempted" -- \
   env RULES="$RULES" LANGS=python EXCLUDE='app' bash "$sg"
 git rm -rq tests && git -c user.email=t@e -c user.name=t commit -qm r
+cd "$work/nogit" || exit 1
+expect fail "semgrep: no git repository fails" "not a git repository" -- env RULES="$RULES" bash "$sg"
 
 # --- gitleaks --------------------------------------------------------------
 gl="$root/actions/gitleaks/gitleaks.sh"

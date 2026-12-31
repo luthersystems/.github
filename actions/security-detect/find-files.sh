@@ -19,10 +19,16 @@
 # dockerfile-lint.sh, is not one, and must not start a Trivy build.
 set -euo pipefail
 
+# A path is bytes. In a UTF-8 locale, one path that is not UTF-8 makes grep take
+# the whole list for a binary file, and print none of it.
+export LC_ALL=C
+
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# Two steps, so that an error of git fails the job. In one pipe it would read
-# as a repo with nothing to scan, and a skipped scan counts as passed.
-files="$(git ls-files)"
+# Two steps, so that an error of git fails the job. Behind the `|| true` that
+# grep needs, it would read as a repo with nothing to scan, and a skipped scan
+# counts as passed. -z: git else puts a path that is not plain ASCII in quotes,
+# and no pattern below would match it.
+files="$(git ls-files -z | tr '\0' '\n')"
 files="$(grep -vE '(^|/)(vendor|node_modules|testdata)/' <<<"$files" || true)"
 
 iac=false code=false

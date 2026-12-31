@@ -70,16 +70,17 @@ jobs:
       - name: Check every shared job picks its runner the same way
         run: |
           set -euo pipefail
-          runners="$(awk '
+          # One line for each kind of job and each expression that it uses.
+          mapfile -t uses < <(awk '
             /^  [a-z-]+:$/ { job = $1 }
-            sub(/^    runs-on: /, "") && !(job == "autofix:" && $0 == "ubuntu-latest") {
-              print (job ~ /^(detect|work-markers|result):$/ ? "small" : "other"), $0
-            }' .github/workflows/security.yml .github/workflows/quality.yml | sort -u)"
-          small="$(grep '^small ' <<<"$runners" || true)"
-          other="$(grep '^other ' <<<"$runners" || true)"
-          if [ "$(wc -l <<<"$runners")" -ne 2 ] || [[ "$small" != *ubuntu-slim* ]] || [[ "$other" != *ubuntu-latest* ]]; then
-            grep -n '^    runs-on:' .github/workflows/security.yml .github/workflows/quality.yml
-            echo "::error::security.yml and quality.yml must use one runs-on expression for the small jobs, with ubuntu-slim, and one for all others, with ubuntu-latest"
+            sub(/^    runs-on: /, "") {
+              kind = job == "autofix:" ? "autofix" : job ~ /^(detect|work-markers|result):$/ ? "small" : "other"
+              print kind, $0
+            }' .github/workflows/security.yml .github/workflows/quality.yml | sort -u)
+          if [ "${#uses[@]}" -ne 3 ] || [ "${uses[0]}" != "autofix ubuntu-latest" ] ||
+            [[ "${uses[1]}" != other*ubuntu-latest* ]] || [[ "${uses[2]}" != small*ubuntu-slim* ]]; then
+            printf '%s\n' "${uses[@]}"
+            echo "::error::security.yml and quality.yml must use one runs-on expression for the small jobs, with ubuntu-slim, one for all others, with ubuntu-latest, and only ubuntu-latest for autofix"
             exit 1
           fi
       # `cond && 0 || 1` is always 1, because 0 is false in an expression.
